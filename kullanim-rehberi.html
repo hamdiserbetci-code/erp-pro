@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atlas İnşaat ERP - Kullanım Rehberi</title>
+    <style>
+      :root {
+        --bg: #f4f7fb;
+        --paper: #ffffff;
+        --text: #102033;
+        --muted: #5d7188;
+        --line: #d8e1eb;
+        --accent: #0f766e;
+        --accent-2: #1d4ed8;
+        --shadow: 0 18px 50px rgba(16, 32, 51, 0.08);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", Arial, sans-serif; }
+      body { padding: 32px 18px 60px; }
+      .page {
+        max-width: 980px;
+        margin: 0 auto;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+      .hero {
+        padding: 34px 38px;
+        background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(29, 78, 216, 0.08));
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker { text-transform: uppercase; letter-spacing: .12em; color: var(--accent); font-size: 12px; font-weight: 700; }
+      h1, h2, h3 { margin: 0 0 10px; line-height: 1.15; }
+      h1 { font-size: 34px; }
+      h2 { font-size: 22px; margin-top: 28px; }
+      h3 { font-size: 18px; margin-top: 18px; }
+      p, li { color: var(--muted); line-height: 1.7; }
+      .hero p { max-width: 760px; }
+      .toolbar {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 18px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 11px 16px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: #fff;
+        color: var(--text);
+        text-decoration: none;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn.primary {
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        color: #fff;
+        border-color: transparent;
+      }
+      .content { padding: 30px 38px 40px; }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 18px;
+        background: #fff;
+      }
+      .callout {
+        margin: 18px 0;
+        padding: 16px 18px;
+        border-left: 4px solid var(--accent);
+        background: rgba(15, 118, 110, 0.06);
+        border-radius: 14px;
+      }
+      .steps {
+        display: grid;
+        gap: 12px;
+        counter-reset: step;
+      }
+      .step {
+        display: grid;
+        grid-template-columns: 42px 1fr;
+        gap: 14px;
+        align-items: start;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .step::before {
+        counter-increment: step;
+        content: counter(step);
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        color: #fff;
+        font-weight: 700;
+      }
+      .step:last-child { border-bottom: 0; }
+      .tag {
+        display: inline-block;
+        margin: 6px 8px 0 0;
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .footer-note {
+        padding: 0 38px 34px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      ul { margin: 10px 0 0 20px; }
+      code {
+        padding: 2px 6px;
+        border-radius: 8px;
+        background: #f1f5f9;
+        color: #0f172a;
+      }
+      @media print {
+        body { padding: 0; background: #fff; }
+        .page { border: 0; border-radius: 0; box-shadow: none; }
+        .toolbar { display: none; }
+        .hero { background: #fff; }
+        .card { break-inside: avoid; }
+        .page { max-width: none; }
+      }
+      @media (max-width: 760px) {
+        .grid { grid-template-columns: 1fr; }
+        .hero, .content, .footer-note { padding-left: 20px; padding-right: 20px; }
+        h1 { font-size: 28px; }
+      }
+    </style>
+  </head>
+  <body>
+    <article class="page">
+      <header class="hero">
+        <div class="kicker">Atlas İnşaat ERP</div>
+        <h1>Kullanım Rehberi</h1>
+        <p>
+          Bu rehber, sistemin günlük kullanımı için hazırlanmıştır. Genel muhasebe merkezli yapı;
+          satış, satınalma, finans, cari hesaplar, iş takibi, evrak takibi, ödeme planı ve raporlamayı
+          tek ekranda yönetmenizi sağlar.
+        </p>
+        <div class="toolbar">
+          <button class="btn primary" onclick="window.print()">PDF olarak kaydet</button>
+          <a class="btn" href="/">Sisteme dön</a>
+        </div>
+      </header>
+
+      <section class="content">
+        <div class="grid">
+          <div class="card">
+            <h2>1. Giriş ve Yetki</h2>
+            <p>
+              İlk girişte varsayılan hesap <code>admin</code> ve parola <code>Admin123!</code> olarak
+              hazır gelir. Sistem açılır açılmaz günlük operasyonlarınızın tamamı muhasebe fişlerine
+              bağlanır.
+            </p>
+            <span class="tag">Admin</span><span class="tag">Rol bazlı yetki</span>
+          </div>
+          <div class="card">
+            <h2>2. Ana Ekran</h2>
+            <p>
+              Dashboard; açık vadeleri, yakın evrakları, fiş sayısını, nakit durumunu ve proje özetini
+              gösterir. Üst bardaki butonlarla JSON, Excel, PDF, rehber ve yazdırma çıktılarına ulaşılır.
+            </p>
+            <span class="tag">Özet ekran</span><span class="tag">Çıktı butonları</span>
+          </div>
+        </div>
+
+        <h2>3. Temel İş Akışı</h2>
+        <div class="steps">
+          <div class="step">
+            <div>
+              <h3>Satış faturası oluştur</h3>
+              <p>
+                <strong>Satış Yönetimi</strong> sekmesine gir, müşteri ve proje seç, net tutarı ve KDV oranını
+                doldur. Kayıt sonrası otomatik tahsilat planı ve genel muhasebe fişi oluşur.
+              </p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Satınalma kaydı gir</h3>
+              <p>
+                <strong>Satınalma Yönetimi</strong> ekranında tedarikçi, gider hesabı, net tutar ve vade bilgilerini gir.
+                Sistem gider, KDV ve satıcı kaydını eş zamanlı işler.
+              </p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Tahsilat ve ödeme yap</h3>
+              <p>
+                <strong>Finans</strong> ekranından kasa veya banka üzerinden tahsilat/ödeme işlemi yapılır.
+                Açık ödeme planları otomatik kapatılır.
+              </p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>İrsaliye ve hakediş oluştur</h3>
+              <p>
+                <strong>İrsaliye</strong> ve <strong>Hakediş</strong> sekmelerinde proje bazlı kayıt açılır.
+                Bu işlemler de genel muhasebeye entegre fiş üretir.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <h2>4. Belge Serileri</h2>
+        <p>
+          Dashboard üzerindeki <strong>Seri Takibi</strong> alanından satış, satınalma, irsaliye ve hakediş
+          belgelerinin ön ekini ve bir sonraki numarasını düzenleyebilirsin.
+        </p>
+        <ul>
+          <li>Satış: <code>SF-0001</code> gibi</li>
+          <li>Satınalma: <code>AF-0001</code> gibi</li>
+          <li>İrsaliye: <code>IRS-0001</code> gibi</li>
+          <li>Hakediş: <code>HAK-0001</code> gibi</li>
+        </ul>
+
+        <h2>5. Raporlar</h2>
+        <div class="card">
+          <p>
+            <strong>Raporlar</strong> sekmesinde tarih aralığı, modül, cari ve proje filtresi kullanılır.
+            Aynı ekranda aylık trend, modül kırılımı, açık tahsilat/ödeme yaşlandırması, proje karlılığı ve
+            cari yoğunluk raporu yer alır.
+          </p>
+        </div>
+
+        <h2>6. Dışa Aktarma</h2>
+        <div class="grid">
+          <div class="card">
+            <h3>JSON</h3>
+            <p>Sistem verisinin tamamını yedek olarak indirir.</p>
+          </div>
+          <div class="card">
+            <h3>Excel</h3>
+            <p>Aktif sekmenin verisini CSV olarak indirir ve Excel'de açılabilir hale getirir.</p>
+          </div>
+          <div class="card">
+            <h3>PDF</h3>
+            <p>Seçili belge veya raporu yazdırılabilir sayfada açar.</p>
+          </div>
+          <div class="card">
+            <h3>Yazdır</h3>
+            <p>Tarayıcı yazdırma penceresini açar. Buradan doğrudan PDF olarak kaydedebilirsin.</p>
+          </div>
+        </div>
+
+        <h2>7. İlk Kurulum Tavsiyesi</h2>
+        <div class="callout">
+          İlk girişten sonra şunları yapman önerilir:
+          <ul>
+            <li>Şirket adını düzenle</li>
+            <li>Belge serilerini kendi resmi formatına göre ayarla</li>
+            <li>Müşteri ve tedarikçi kartlarını gir</li>
+            <li>Aktif projeleri ekle</li>
+            <li>İlk fiş ve cari açılışlarını oluştur</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="footer-note">
+        Bu rehber, Atlas İnşaat ERP'nin mevcut sürümüne göre hazırlanmıştır. PDF çıktısı almak için üstteki
+        <strong>PDF olarak kaydet</strong> butonunu kullanabilirsin.
+      </div>
+    </article>
+  </body>
+</html>

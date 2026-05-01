@@ -1,15 +1,21 @@
 import { createServer } from "node:http";
-import { DatabaseSync } from "node:sqlite";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
 const rootDir = process.cwd();
-const dataDir = process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : join(rootDir, "data");
+const defaultDataDir = process.env.VERCEL ? "/tmp/atlas-insaat-erp-data" : join(rootDir, "data");
+const dataDir = process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : defaultDataDir;
 const stateFile = join(dataDir, "state.json");
+const usersFile = join(dataDir, "users.json");
+const sessionsFile = join(dataDir, "sessions.json");
 const dbFile = join(dataDir, "erp.db");
 const port = Number(process.env.PORT || 3000);
-const db = new DatabaseSync(dbFile);
+let db = null;
+if (!process.env.VERCEL) {
+  const { DatabaseSync } = await import("node:sqlite");
+  db = new DatabaseSync(dbFile);
+}
 const sessionCookieName = "atlas_session";
 const SCHEMA_VERSION = 3;
 
@@ -23,9 +29,17 @@ const contentTypes = {
 
 const mime = (file) => contentTypes[extname(file).toLowerCase()] || "text/plain; charset=utf-8";
 
-await ensureDataStore();
+if (process.env.VERCEL) {
+  await ensureJsonStore();
+} else {
+  await ensureDataStore();
+}
 
-const server = createServer(async (req, res) => {
+async function handleRequest(req, res) {
+  if (process.env.VERCEL) {
+    return handleJsonRequest(req, res);
+  }
+
   try {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
@@ -235,11 +249,269 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     sendJson(res, 500, { ok: false, error: error.message || "Internal Server Error" });
   }
-});
+}
 
-server.listen(port, () => {
-  console.log(`Atlas Insaat ERP running on http://localhost:${port}`);
-});
+if (!process.env.VERCEL) {
+  const server = createServer(handleRequest);
+  server.listen(port, () => {
+    console.log(`Atlas Insaat ERP running on http://localhost:${port}`);
+  });
+}
+
+export default handleRequest;
+
+async function handleJsonRequest(req, res) {
+  try {
+    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+
+    if (url.pathname === "/api/health") {
+      return sendJson(res, 200, { ok: true, service: "atlas-insaat-erp" });
+    }
+
+    if (url.pathname === "/api/login" && req.method === "POST") {
+      const body = await readJson(req);
+      const users = await readJsonFile(usersFile, []);
+      const user = users.find((item) => item.username === String(body.username || "").trim());
+      if (!user || !verifyPassword(String(body.password || ""), user)) {
+        return sendJson(res, 401, { ok: false, error: "Geçersiz kullanıcı adı veya parola." });
+      }
+      const sessions = await readJsonFile(sessionsFile, []);
+      const sessionId = randomBytes(24).toString("hex");
+      sessions.push({ id: sessionId, user_id: user.id, created_at: nowISO(), expires_at: addDaysISO(nowISO(), 30) });
+      await writeJsonFile(sessionsFile, sessions);
+      setCookie(res, sessionCookieName, sessionId);
+      return sendJson(res, 200, { ok: true, user: publicUser(user) });
+    }
+
+    if (url.pathname === "/api/logout" && req.method === "POST") {
+      const session = await getJsonSession(req);
+      if (session) {
+        const sessions = await readJsonFile(sessionsFile, []);
+        await writeJsonFile(sessionsFile, sessions.filter((item) => item.id !== session.id));
+      }
+      clearCookie(res, sessionCookieName);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === "/api/me" && req.method === "GET") {
+      const session = await getJsonSession(req);
+      if (!session) return sendJson(res, 200, { authenticated: false });
+      return sendJson(res, 200, { authenticated: true, user: publicUser(session.user) });
+    }
+
+    if (url.pathname === "/api/me/password" && req.method === "PUT") {
+      const session = await getJsonSession(req);
+      if (!session) return sendJson(res, 401, { ok: false, error: "Oturum açmanız gerekiyor." });
+      const body = await readJson(req);
+      const currentPassword = String(body.currentPassword || "");
+      const nextPassword = String(body.nextPassword || "");
+      if (!currentPassword || !nextPassword) {
+        return sendJson(res, 400, { ok: false, error: "Mevcut ve yeni parola gerekli." });
+      }
+      if (!verifyPassword(currentPassword, session.user)) {
+        return sendJson(res, 401, { ok: false, error: "Mevcut parola hatalı." });
+      }
+      await updateJsonPassword(session.user.id, nextPassword);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === "/api/users" && req.method === "GET") {
+      const session = await requireJsonRole(req, ["admin"]);
+      if (!session.ok) return sendJson(res, 403, { ok: false, error: session.error });
+      const users = await readJsonFile(usersFile, []);
+      return sendJson(res, 200, { ok: true, users: users.map(publicUser).sort((a, b) => b.id - a.id) });
+    }
+
+    if (url.pathname === "/api/users" && req.method === "POST") {
+      const session = await requireJsonRole(req, ["admin"]);
+      if (!session.ok) return sendJson(res, 403, { ok: false, error: session.error });
+      const body = await readJson(req);
+      const username = String(body.username || "").trim();
+      const displayName = String(body.displayName || "").trim();
+      const role = normalizeRole(body.role);
+      const password = String(body.password || "");
+      if (!username || !displayName || !password) {
+        return sendJson(res, 400, { ok: false, error: "Kullanıcı adı, ad ve parola gerekli." });
+      }
+      const users = await readJsonFile(usersFile, []);
+      if (users.some((user) => user.username === username)) {
+        return sendJson(res, 409, { ok: false, error: "Bu kullanıcı adı zaten kullanılıyor." });
+      }
+      const user = createJsonUserRecord({ username, displayName, role, password }, users);
+      users.push(user);
+      await writeJsonFile(usersFile, users);
+      return sendJson(res, 200, { ok: true, user: publicUser(user) });
+    }
+
+    if (url.pathname === "/api/users" && req.method === "PATCH") {
+      const session = await requireJsonRole(req, ["admin"]);
+      if (!session.ok) return sendJson(res, 403, { ok: false, error: session.error });
+      const body = await readJson(req);
+      const userId = Number(body.id);
+      const users = await readJsonFile(usersFile, []);
+      const user = users.find((item) => item.id === userId);
+      if (!user) return sendJson(res, 404, { ok: false, error: "Kullanıcı bulunamadı." });
+      const username = body.username ? String(body.username).trim() : user.username;
+      const displayName = body.displayName ? String(body.displayName).trim() : user.display_name;
+      const role = body.role ? normalizeRole(body.role) : user.role;
+      if (!username || !displayName) return sendJson(res, 400, { ok: false, error: "Kullanıcı adı ve ad gerekli." });
+      if (username !== user.username && users.some((item) => item.username === username)) {
+        return sendJson(res, 409, { ok: false, error: "Bu kullanıcı adı zaten kullanılıyor." });
+      }
+      Object.assign(user, { username, display_name: displayName, role });
+      await writeJsonFile(usersFile, users);
+      return sendJson(res, 200, { ok: true, user: publicUser(user) });
+    }
+
+    if (url.pathname === "/api/users/password" && req.method === "PUT") {
+      const session = await requireJsonRole(req, ["admin"]);
+      if (!session.ok) return sendJson(res, 403, { ok: false, error: session.error });
+      const body = await readJson(req);
+      const userId = Number(body.id);
+      const nextPassword = String(body.password || "");
+      if (!Number.isFinite(userId) || !nextPassword) {
+        return sendJson(res, 400, { ok: false, error: "Kullanıcı ve yeni parola gerekli." });
+      }
+      await updateJsonPassword(userId, nextPassword);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === "/api/users" && req.method === "DELETE") {
+      const session = await requireJsonRole(req, ["admin"]);
+      if (!session.ok) return sendJson(res, 403, { ok: false, error: session.error });
+      const body = await readJson(req);
+      const userId = Number(body.id);
+      const users = await readJsonFile(usersFile, []);
+      const user = users.find((item) => item.id === userId);
+      if (!user) return sendJson(res, 404, { ok: false, error: "Kullanıcı bulunamadı." });
+      if (user.username === "admin") return sendJson(res, 400, { ok: false, error: "Varsayılan admin kullanıcı silinemez." });
+      await writeJsonFile(usersFile, users.filter((item) => item.id !== userId));
+      const sessions = await readJsonFile(sessionsFile, []);
+      await writeJsonFile(sessionsFile, sessions.filter((item) => item.user_id !== userId));
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === "/api/state" && req.method === "GET") {
+      if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      return sendJson(res, 200, await readJsonFile(stateFile, {}));
+    }
+
+    if (url.pathname === "/api/state" && req.method === "PUT") {
+      if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      const payload = await readJson(req);
+      await writeJsonFile(stateFile, payload ?? {});
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === "/api/state" && req.method === "POST") {
+      if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      const payload = await readJson(req);
+      const state = await readJsonFile(stateFile, {});
+      const next = { ...state, ...payload };
+      await writeJsonFile(stateFile, next);
+      return sendJson(res, 200, next);
+    }
+
+    if (url.pathname === "/api/reset" && req.method === "POST") {
+      if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      await writeJsonFile(stateFile, {});
+      return sendJson(res, 200, { ok: true });
+    }
+
+    return serveStaticOrIndex(url, res);
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: error.message || "Internal Server Error" });
+  }
+}
+
+async function serveStaticOrIndex(url, res) {
+  const filePath = resolveStatic(url.pathname);
+  if (filePath) {
+    const data = await readFile(filePath);
+    res.writeHead(200, { "content-type": mime(filePath) });
+    res.end(data);
+    return;
+  }
+
+  const indexPath = join(rootDir, "index.html");
+  const indexData = await readFile(indexPath);
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  res.end(indexData);
+}
+
+async function ensureJsonStore() {
+  await mkdir(dataDir, { recursive: true });
+  const adminPassword = process.env.ADMIN_PASSWORD?.trim();
+  if (!adminPassword) throw new Error("ADMIN_PASSWORD ortam değişkeni gerekli.");
+  const users = await readJsonFile(usersFile, null);
+  if (!Array.isArray(users) || users.length === 0) {
+    await writeJsonFile(usersFile, [
+      createJsonUserRecord(
+        { username: "admin", displayName: "Sistem Yöneticisi", role: "admin", password: adminPassword },
+        [],
+      ),
+    ]);
+  }
+  await readJsonFile(sessionsFile, []);
+  await readJsonFile(stateFile, {});
+}
+
+async function readJsonFile(file, fallback) {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    await writeJsonFile(file, fallback);
+    return fallback;
+  }
+}
+
+async function writeJsonFile(file, value) {
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(file, JSON.stringify(value ?? {}, null, 2), "utf8");
+}
+
+function createJsonUserRecord({ username, displayName, role, password }, users) {
+  const salt = randomBytes(16).toString("hex");
+  return {
+    id: Math.max(0, ...users.map((user) => Number(user.id) || 0)) + 1,
+    username,
+    display_name: displayName,
+    password_hash: hashPassword(password, salt),
+    password_salt: salt,
+    role: normalizeRole(role),
+    created_at: nowISO(),
+  };
+}
+
+async function updateJsonPassword(userId, password) {
+  const users = await readJsonFile(usersFile, []);
+  const user = users.find((item) => item.id === userId);
+  if (!user) throw new Error("Kullanıcı bulunamadı.");
+  const salt = randomBytes(16).toString("hex");
+  user.password_salt = salt;
+  user.password_hash = hashPassword(password, salt);
+  await writeJsonFile(usersFile, users);
+}
+
+async function getJsonSession(req) {
+  const cookies = parseCookies(req.headers.cookie || "");
+  const sessionId = cookies[sessionCookieName];
+  if (!sessionId) return null;
+  const sessions = await readJsonFile(sessionsFile, []);
+  const users = await readJsonFile(usersFile, []);
+  const session = sessions.find((item) => item.id === sessionId);
+  if (!session || new Date(session.expires_at).getTime() < Date.now()) return null;
+  const user = users.find((item) => item.id === session.user_id);
+  if (!user) return null;
+  return { ...session, user };
+}
+
+async function requireJsonRole(req, roles) {
+  const session = await getJsonSession(req);
+  if (!session) return { ok: false, error: "Oturum açmanız gerekiyor." };
+  if (!roles.includes(session.user.role)) return { ok: false, error: "Bu işlem için yetkiniz yok." };
+  return { ok: true, session, user: session.user };
+}
 
 async function ensureDataFile() {
   await mkdir(dataDir, { recursive: true });

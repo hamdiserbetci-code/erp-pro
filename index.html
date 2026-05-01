@@ -3,38 +3,38 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Atlas Insaat ERP</title>
-    <link rel="stylesheet" href="./styles.css" />
-    <script type="module" defer src="./app.js"></script>
+    <title>Atlas ERP</title>
+    <link rel="stylesheet" href="./styles.css?v=progress-tax-20260501" />
+    <script type="module" defer src="./app.js?v=progress-tax-20260501"></script>
   </head>
   <body>
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark">A</div>
+          <div class="brand-mark">AE</div>
           <div>
-            <div class="brand-name">Atlas Insaat ERP</div>
-            <div class="brand-subtitle">Muhasebe merkezli saha kontrolu</div>
+            <div class="brand-name">Atlas ERP</div>
+            <div class="brand-subtitle">Kurumsal İşletme Yönetimi</div>
           </div>
         </div>
 
         <nav class="nav" id="nav"></nav>
 
         <div class="sidebar-card">
-          <div class="sidebar-card-label">Durum</div>
-          <div class="sidebar-card-title">Genel Muhasebe ile entegre</div>
-          <p>Satış, satınalma, cari, is, evrak ve ödeme planı hareketleri tek fiş motorundan geçer.</p>
+          <div class="sidebar-card-label">Sistem Durumu</div>
+          <div class="sidebar-card-title">Modüler finans yapısı</div>
+          <p>Finans, genel muhasebeden ayrı ana menüdür; kasa, banka, çek/senet ve planlar kendi altında çalışır.</p>
         </div>
       </aside>
 
       <main class="main">
         <header class="topbar">
           <div>
-            <div class="eyebrow">Insaat firmasi ERP</div>
-            <h1>Finans, operasyon ve muhasebe tek akista.</h1>
+            <div class="eyebrow">Kurumsal ERP Konsolu</div>
+            <h1>Finans, operasyon ve muhasebe ayrı modüllerde yönetilir.</h1>
             <p>
-              Bu prototip, inşaat firmaları için genel muhasebeyi merkez alır ve tüm operasyonları
-              çift taraflı kayıt mantığıyla birbirine bağlar.
+              Modüler çalışma alanları, fiş akışı, cari takip, proje kontrolü ve raporlama
+              ekranları kurumsal kullanım için sadeleştirildi.
             </p>
           </div>
           <div class="topbar-actions">
@@ -42,6 +42,7 @@
             <button class="primary-btn" id="exportBtn" type="button">JSON indir</button>
             <button class="ghost-btn" id="excelBtn" type="button">Excel</button>
             <button class="ghost-btn" id="pdfBtn" type="button">PDF</button>
+            <button class="ghost-btn" id="guideBtn" type="button">Rehber</button>
             <button class="ghost-btn" id="printBtn" type="button">Yazdır</button>
             <button class="ghost-btn" id="logoutBtn" type="button">Çıkış</button>
           </div>
@@ -52,5 +53,6 @@
       </main>
     </div>
     <section id="auth-screen" class="auth-screen hidden"></section>
+    <aside id="workspace-drawer" class="workspace-drawer hidden" aria-hidden="true"></aside>
   </body>
 </html>

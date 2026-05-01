@@ -4,6 +4,7 @@ node_modules/
 # runtime data on local machine
 server.out.log
 server.err.log
+server.job.log
 
 # keep the mount point directory in repo, not generated databases
 /data/*
@@ -12,3 +13,5 @@ server.err.log
 # common env files
 .env
 .env.*
+
+.vercel

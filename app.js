@@ -5,7 +5,7 @@ const REPORT_FILTER_KEY = "atlas-report-filters-v1";
 const navItems = [
   { id: "dashboard", label: "Dashboard", hint: "Genel durum" },
   { id: "ledger", label: "Genel Muhasebe", hint: "Fiş motoru" },
-  { id: "finance", label: "Finans", hint: "Kasa ve banka" },
+  { id: "finance", label: "Kasa", hint: "Tahsilat / ödeme" },
   { id: "warehouse", label: "Stok", hint: "Depo ve malzeme" },
   { id: "bank", label: "Banka", hint: "Hareket ve hesap" },
   { id: "checks", label: "Çek / Senet", hint: "Portföy" },
@@ -22,12 +22,21 @@ const navItems = [
   { id: "users", label: "Kullanıcılar", hint: "Yetki ve parola" },
 ];
 
+const navGroups = [
+  { label: "Yönetim", items: ["dashboard", "reports", "pnl"] },
+  { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
+  { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
+  { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
+  { label: "Sistem", items: ["users"] },
+];
+
 const accountCatalog = [
   { id: "1000", code: "1000", name: "Kasa", type: "asset", normalSide: "debit" },
   { id: "1020", code: "1020", name: "Bankalar", type: "asset", normalSide: "debit" },
   { id: "1200", code: "1200", name: "Ticari Alacaklar", type: "asset", normalSide: "debit" },
   { id: "1530", code: "1530", name: "İnşaat Malzemeleri Stok", type: "asset", normalSide: "debit" },
   { id: "1910", code: "1910", name: "İndirilecek KDV", type: "asset", normalSide: "debit" },
+  { id: "1930", code: "1930", name: "Peşin Ödenen Vergi ve Kesintiler", type: "asset", normalSide: "debit" },
   { id: "3200", code: "3200", name: "Satıcılar", type: "liability", normalSide: "credit" },
   { id: "3400", code: "3400", name: "Alınan Avanslar", type: "liability", normalSide: "credit" },
   { id: "3910", code: "3910", name: "Hesaplanan KDV", type: "liability", normalSide: "credit" },
@@ -100,6 +109,9 @@ const baseState = {
   journalEntries: [],
   paymentPlans: [],
   cashTransactions: [],
+  cashBoxes: [
+    { id: "cash-main", code: "1000-01", name: "Merkez Kasa", accountId: "1000", currency: "TRY", openingBalance: 150000 },
+  ],
   stockItems: [],
   stockMovements: [],
   bankAccounts: [
@@ -115,6 +127,12 @@ let state = clone(baseState);
 let currentUser = null;
 let users = [];
 let appActionsWired = false;
+const workspaceUi = {
+  viewByTab: {},
+  selectedByTab: {},
+  openNavGroups: {},
+  editingByTab: {},
+};
 
 wireActions();
 void bootstrap();
@@ -214,6 +232,7 @@ function normalizeState(nextState) {
   nextState.journalEntries ??= [];
   nextState.paymentPlans ??= [];
   nextState.cashTransactions ??= [];
+  nextState.cashBoxes ??= clone(baseState.cashBoxes || []);
   nextState.stockItems ??= [];
   nextState.stockMovements ??= [];
   nextState.bankAccounts ??= [];
@@ -664,6 +683,39 @@ function num(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function selectedOption(value, currentValue) {
+  return String(value ?? "") === String(currentValue ?? "") ? " selected" : "";
+}
+
+function findById(collection, id) {
+  return (collection || []).find((item) => item.id === id) || null;
+}
+
+function upsertById(collection, item, preferFront = true) {
+  const index = collection.findIndex((entry) => entry.id === item.id);
+  if (index >= 0) {
+    collection[index] = { ...collection[index], ...item };
+    return collection[index];
+  }
+  if (preferFront) collection.unshift(item);
+  else collection.push(item);
+  return item;
+}
+
+function removeById(collection, id) {
+  const index = collection.findIndex((entry) => entry.id === id);
+  if (index < 0) return null;
+  return collection.splice(index, 1)[0];
+}
+
+function beginEdit(type, id) {
+  workspaceUi.editingByTab[state.activeTab] = { type, id };
+}
+
+function clearEdit(tab = state.activeTab) {
+  delete workspaceUi.editingByTab[tab];
+}
+
 function accountById(accountId) {
   return accountCatalog.find((account) => account.id === accountId) || null;
 }
@@ -776,6 +828,23 @@ function postSalesInvoice(payload) {
   const vatRate = num(payload.vatRate);
   const vat = round2(net * (vatRate / 100));
   const total = round2(net + vat);
+  if (payload.id) {
+    const invoice = findById(state.invoices, payload.id);
+    if (!invoice) throw new Error("Fatura bulunamadı.");
+    upsertById(state.invoices, {
+      ...invoice,
+      date: payload.date,
+      customerId: customer.id,
+      projectId: project?.id || "",
+      description: payload.description,
+      net,
+      vatRate,
+      vat,
+      total,
+      dueDate: payload.dueDate,
+    });
+    return invoice;
+  }
   const invoice = {
     id: uid("inv"),
     date: payload.date,
@@ -838,6 +907,24 @@ function postPurchaseBill(payload) {
   const vat = round2(net * (vatRate / 100));
   const total = round2(net + vat);
   const expenseAccount = payload.expenseAccount;
+  if (payload.id) {
+    const bill = findById(state.purchaseBills, payload.id);
+    if (!bill) throw new Error("Fatura bulunamadı.");
+    upsertById(state.purchaseBills, {
+      ...bill,
+      date: payload.date,
+      supplierId: supplier.id,
+      projectId: project?.id || "",
+      description: payload.description,
+      expenseAccount,
+      net,
+      vatRate,
+      vat,
+      total,
+      dueDate: payload.dueDate,
+    });
+    return bill;
+  }
 
   const bill = {
     id: uid("bill"),
@@ -899,14 +986,51 @@ function postPurchaseBill(payload) {
   return bill;
 }
 
+function addCashBox(payload) {
+  upsertById(state.cashBoxes, {
+    id: payload.id || uid("cashbox"),
+    code: payload.code,
+    name: payload.name,
+    accountId: payload.accountId || "1000",
+    currency: payload.currency || state.company.currency || "TRY",
+    openingBalance: num(payload.openingBalance),
+  });
+}
+
+function addPartner(payload) {
+  upsertById(state.partners, {
+    id: payload.id || uid("prt"),
+    type: payload.type || "customer",
+    name: payload.name,
+  });
+}
+
 function postPayment(payload) {
   const partner = partnerById(payload.partnerId);
   if (!partner) throw new Error("Cari seçimi gerekli.");
 
   const amount = num(payload.amount);
-  const cashAccount = payload.cashAccount;
+  const cashBox = payload.cashBoxId ? state.cashBoxes.find((box) => box.id === payload.cashBoxId) : null;
+  const cashAccount = cashBox?.accountId || payload.cashAccount;
   const direction = payload.direction;
   const note = payload.note || "";
+  if (payload.id) {
+    upsertById(state.cashTransactions, {
+      id: payload.id,
+      date: payload.date,
+      direction,
+      partnerId: partner.id,
+      partnerName: partner.name,
+      cashAccount,
+      cashBoxId: cashBox?.id || "",
+      cashBoxName: cashBox?.name || "",
+      amount,
+      reference: payload.reference || "",
+      note,
+      unmatchedAmount: findById(state.cashTransactions, payload.id)?.unmatchedAmount || 0,
+    });
+    return;
+  }
   const linkedBank = payload.cashAccount === "1020" ? state.bankAccounts[0] : null;
 
   const journalLines =
@@ -950,6 +1074,8 @@ function postPayment(payload) {
     partnerId: partner.id,
     partnerName: partner.name,
     cashAccount,
+    cashBoxId: cashBox?.id || "",
+    cashBoxName: cashBox?.name || "",
     amount,
     reference: payload.reference || "",
     note,
@@ -972,8 +1098,8 @@ function postManualJournal(payload) {
 }
 
 function addProject(payload) {
-  state.projects.unshift({
-    id: uid("prj"),
+  upsertById(state.projects, {
+    id: payload.id || uid("prj"),
     code: payload.code,
     name: payload.name,
     status: payload.status,
@@ -985,8 +1111,8 @@ function addProject(payload) {
 }
 
 function addDocument(payload) {
-  state.documents.unshift({
-    id: uid("doc"),
+  upsertById(state.documents, {
+    id: payload.id || uid("doc"),
     createdAt: payload.createdAt || todayISO(),
     title: payload.title,
     type: payload.type,
@@ -1003,28 +1129,29 @@ function addPaymentPlan(payload) {
   const partner = partnerById(payload.partnerId);
   if (!partner) throw new Error("Cari seçimi gerekli.");
 
-  state.paymentPlans.unshift({
-    id: uid("plan"),
+  const existing = findById(state.paymentPlans, payload.id);
+  upsertById(state.paymentPlans, {
+    id: payload.id || uid("plan"),
     title: payload.title,
     direction: payload.direction,
     partnerId: partner.id,
     partnerName: partner.name,
     projectId: payload.projectId || "",
-    sourceType: "manual",
-    sourceId: "",
+    sourceType: existing?.sourceType || "manual",
+    sourceId: existing?.sourceId || "",
     date: payload.date,
     dueDate: payload.dueDate,
     amount: num(payload.amount),
-    paidAmount: 0,
-    allocations: [],
-    status: "open",
+    paidAmount: existing?.paidAmount || 0,
+    allocations: existing?.allocations || [],
+    status: existing?.status || "open",
     notes: payload.notes || "",
   });
 }
 
 function addStockItem(payload) {
-  state.stockItems.unshift({
-    id: uid("stk"),
+  upsertById(state.stockItems, {
+    id: payload.id || uid("stk"),
     code: payload.code,
     name: payload.name,
     unit: payload.unit,
@@ -1044,7 +1171,7 @@ function postStockMovement(payload) {
   const unitCost = num(payload.unitCost || item.cost || 0);
   const totalCost = round2(quantity * unitCost);
   const movement = {
-    id: uid("mov"),
+    id: payload.id || uid("mov"),
     date: payload.date,
     itemId: item.id,
     itemName: item.name,
@@ -1055,6 +1182,11 @@ function postStockMovement(payload) {
     totalCost,
     note: payload.note || "",
   };
+
+  if (payload.id) {
+    upsertById(state.stockMovements, movement);
+    return;
+  }
 
   if (payload.type === "in") {
     item.quantity += quantity;
@@ -1084,7 +1216,8 @@ function postStockMovement(payload) {
       ],
     });
   } else {
-    item.quantity = item.quantity + (payload.type === "adjust_up" ? quantity : -quantity);
+    const isIncrease = payload.type === "adjust_up" || payload.type === "adjustment_in";
+    item.quantity = item.quantity + (isIncrease ? quantity : -quantity);
     createJournalEntry({
       date: payload.date,
       source: "stock_adjustment",
@@ -1093,12 +1226,12 @@ function postStockMovement(payload) {
       projectId: movement.projectId,
       lines: [
         {
-          accountId: payload.type === "adjust_up" ? "1530" : "7400",
+          accountId: isIncrease ? "1530" : "7400",
           debit: totalCost,
           note: item.name,
         },
         {
-          accountId: payload.type === "adjust_up" ? "7400" : "1530",
+          accountId: isIncrease ? "7400" : "1530",
           credit: totalCost,
           note: "Stok düzeltme",
         },
@@ -1110,8 +1243,8 @@ function postStockMovement(payload) {
 }
 
 function addBankAccount(payload) {
-  state.bankAccounts.unshift({
-    id: uid("bank"),
+  upsertById(state.bankAccounts, {
+    id: payload.id || uid("bank"),
     code: payload.code,
     name: payload.name,
     iban: payload.iban || "",
@@ -1125,6 +1258,20 @@ function postBankTransaction(payload) {
 
   const amount = num(payload.amount);
   const direction = payload.direction;
+  if (payload.id) {
+    upsertById(state.bankTransactions, {
+      id: payload.id,
+      date: payload.date,
+      bankAccountId: bankAccount.id,
+      bankAccountName: bankAccount.name,
+      direction,
+      amount,
+      reference: payload.reference || "",
+      note: payload.note || "",
+      projectId: payload.projectId || "",
+    });
+    return;
+  }
   bankAccount.balance = round2(bankAccount.balance + (direction === "in" ? amount : -amount));
 
   state.bankTransactions.unshift({
@@ -1160,8 +1307,8 @@ function postBankTransaction(payload) {
 }
 
 function addCheckRecord(payload) {
-  state.checks.unshift({
-    id: uid("chk"),
+  upsertById(state.checks, {
+    id: payload.id || uid("chk"),
     type: payload.type,
     partyType: payload.partyType,
     partnerId: payload.partnerId || "",
@@ -1237,7 +1384,15 @@ function addProgressBill(payload) {
   const amount = num(payload.amount);
   const vatRate = num(payload.vatRate);
   const vat = round2(amount * (vatRate / 100));
-  const total = round2(amount + vat);
+  const vatWithholdingNumerator = num(payload.vatWithholdingNumerator || 4);
+  const vatWithholdingDenominator = num(payload.vatWithholdingDenominator || 10) || 10;
+  const vatWithholdingRate = vatWithholdingDenominator > 0 ? vatWithholdingNumerator / vatWithholdingDenominator : 0;
+  const vatWithholdingAmount = round2(vat * vatWithholdingRate);
+  const isMultiYear = payload.isMultiYear === "on" || payload.isMultiYear === "true";
+  const withholdingRate = isMultiYear ? num(payload.withholdingRate || 5) : 0;
+  const withholdingAmount = round2(amount * (withholdingRate / 100));
+  const grossTotal = round2(amount + vat);
+  const total = round2(grossTotal - vatWithholdingAmount - withholdingAmount);
   const bill = {
     id: uid("hak"),
     number: payload.number || nextSeriesNumber("progress"),
@@ -1250,6 +1405,14 @@ function addProgressBill(payload) {
     amount,
     vatRate,
     vat,
+    vatWithholdingNumerator,
+    vatWithholdingDenominator,
+    vatWithholdingRate,
+    vatWithholdingAmount,
+    isMultiYear,
+    withholdingRate,
+    withholdingAmount,
+    grossTotal,
     total,
     status: payload.status || "taslak",
     note: payload.note || "",
@@ -1267,6 +1430,9 @@ function addProgressBill(payload) {
     reference: bill.number,
     lines: [
       { accountId: "1200", debit: total, note: customer.name },
+      ...(vatWithholdingAmount || withholdingAmount
+        ? [{ accountId: "1930", debit: round2(vatWithholdingAmount + withholdingAmount), note: "KDV tevkifat / stopaj kesintisi" }]
+        : []),
       { accountId: "6000", credit: amount, note: "Hakediş geliri" },
       { accountId: "3910", credit: vat, note: "KDV" },
     ],
@@ -1291,8 +1457,27 @@ function addProgressBill(payload) {
   });
 }
 
+function hydrateSeedCollections() {
+  const seedKeys = ["partners", "projects", "documents", "stockItems", "bankAccounts", "checks"];
+  for (const key of seedKeys) {
+    if (!Array.isArray(baseState[key])) continue;
+    if (!Array.isArray(state[key]) || state[key].length === 0) {
+      state[key] = clone(baseState[key]);
+      continue;
+    }
+    const existingIds = new Set(state[key].map((item) => item.id).filter(Boolean));
+    for (const seedItem of baseState[key]) {
+      if (seedItem.id && !existingIds.has(seedItem.id)) {
+        state[key].push(clone(seedItem));
+      }
+    }
+  }
+}
+
 function seedIfEmpty() {
   if (state.journalEntries.length > 0) return;
+
+  hydrateSeedCollections();
 
   createJournalEntry({
     date: todayISO(),
@@ -1406,6 +1591,9 @@ function wireActions() {
 
   document.getElementById("exportBtn").addEventListener("click", exportState);
   document.getElementById("pdfBtn").addEventListener("click", exportPdf);
+  document.getElementById("guideBtn").addEventListener("click", () => {
+    window.location.assign("/kullanim-rehberi.html");
+  });
   document.getElementById("printBtn").addEventListener("click", () => window.print());
   document.getElementById("logoutBtn").addEventListener("click", async () => {
     await logout();
@@ -1415,9 +1603,20 @@ function wireActions() {
   });
 
   document.getElementById("nav").addEventListener("click", async (event) => {
+    const groupToggle = event.target.closest("[data-nav-group]");
+    if (groupToggle) {
+      const key = groupToggle.dataset.navGroup;
+      const isOpen = groupToggle.getAttribute("aria-expanded") === "true";
+      workspaceUi.openNavGroups[key] = !isOpen;
+      renderNav();
+      return;
+    }
+
     const button = event.target.closest("button[data-tab]");
     if (!button) return;
     state.activeTab = button.dataset.tab;
+    const group = navGroups.find((item) => item.items.includes(state.activeTab));
+    if (group) workspaceUi.openNavGroups[group.label] = true;
     await persistState();
     render();
   });
@@ -1431,6 +1630,13 @@ function wireActions() {
 
     try {
       if (action === "login") {
+        const submitButton = form.querySelector("button[type='submit']");
+        const authError = form.querySelector("[data-auth-error]");
+        if (authError) authError.textContent = "";
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.textContent = "Giriş yapılıyor...";
+        }
         await login(data.username, data.password);
         currentUser = await fetchMe();
         hideAuthScreen();
@@ -1440,8 +1646,10 @@ function wireActions() {
       if (action === "sales") postSalesInvoice(data);
       if (action === "purchase") postPurchaseBill(data);
       if (action === "payment") postPayment(data);
+      if (action === "cash-box") addCashBox(data);
       if (action === "journal") postManualJournal(data);
       if (action === "project") addProject(data);
+      if (action === "partner") addPartner(data);
       if (action === "document") addDocument(data);
       if (action === "plan") addPaymentPlan(data);
       if (action === "stock-item") addStockItem(data);
@@ -1481,16 +1689,135 @@ function wireActions() {
         setSeriesConfig("delivery", { prefix: data.deliveryPrefix, next: data.deliveryNext });
         setSeriesConfig("progress", { prefix: data.progressPrefix, next: data.progressNext });
       }
+      const wasEdit = Boolean(data.id);
+      if (wasEdit) clearEdit();
       await persistState();
       render();
       form.reset();
-      flash(action === "report-filter" ? "Rapor filtreleri uygulandı." : action === "series-config" ? "Belge serileri güncellendi." : "Kayıt başarıyla eklendi.");
+      flash(
+        action === "report-filter"
+          ? "Rapor filtreleri uygulandı."
+          : action === "series-config"
+            ? "Belge serileri güncellendi."
+            : wasEdit
+              ? "Kayıt başarıyla güncellendi."
+              : "Kayıt başarıyla eklendi.",
+      );
     } catch (error) {
+      if (action === "login") {
+        const submitButton = form.querySelector("button[type='submit']");
+        const authError = form.querySelector("[data-auth-error]");
+        if (submitButton) {
+          submitButton.disabled = false;
+          submitButton.textContent = "Giriş Yap";
+        }
+        if (authError) authError.textContent = error.message || "Giriş yapılamadı.";
+      }
       flash(error.message || "Bir hata oluştu.", true);
     }
   });
 
   document.addEventListener("click", async (event) => {
+    const workspaceButton = event.target.closest("[data-workspace-action]");
+    if (workspaceButton) {
+      const action = workspaceButton.dataset.workspaceAction;
+      showWorkspaceDrawer(action);
+      if (action === "list") {
+        const listTarget = document.querySelector("#content .table-card, #content .table-wrap");
+        if (listTarget) listTarget.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        focusWorkspaceSection(action);
+      }
+      return;
+    }
+
+    const drawerGo = event.target.closest("[data-drawer-go]");
+    if (drawerGo) {
+      const action = drawerGo.dataset.drawerGo;
+      if (action === "list") {
+        const listTarget = document.querySelector("#content .table-card, #content .table-wrap");
+        if (listTarget) listTarget.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        focusWorkspaceSection(action);
+      }
+      hideWorkspaceDrawer();
+      return;
+    }
+
+    const drawerClose = event.target.closest("[data-drawer-close]");
+    if (drawerClose) {
+      hideWorkspaceDrawer();
+      return;
+    }
+
+    const moduleView = event.target.closest("[data-module-view]");
+    if (moduleView) {
+      const nextView = moduleView.dataset.moduleView;
+      workspaceUi.viewByTab[state.activeTab] = workspaceUi.viewByTab[state.activeTab] === nextView ? "" : nextView;
+      clearEdit();
+      render();
+      return;
+    }
+
+    const cardSelect = event.target.closest("[data-card-select]");
+    if (cardSelect) {
+      workspaceUi.selectedByTab[state.activeTab] = cardSelect.dataset.cardSelect;
+      workspaceUi.viewByTab[state.activeTab] = cardSelect.dataset.nextView || "movements";
+      clearEdit();
+      render();
+      return;
+    }
+
+    const editCancel = event.target.closest("[data-edit-cancel]");
+    if (editCancel) {
+      clearEdit();
+      render();
+      return;
+    }
+
+    const cardEdit = event.target.closest("[data-card-edit]");
+    if (cardEdit) {
+      workspaceUi.viewByTab[state.activeTab] = "cards";
+      workspaceUi.selectedByTab[state.activeTab] = cardEdit.dataset.cardEdit;
+      beginEdit("card", cardEdit.dataset.cardEdit);
+      render();
+      return;
+    }
+
+    const movementEdit = event.target.closest("[data-movement-edit]");
+    if (movementEdit) {
+      workspaceUi.viewByTab[state.activeTab] = "movements";
+      beginEdit("movement", movementEdit.dataset.movementEdit);
+      render();
+      return;
+    }
+
+    const cardDelete = event.target.closest("[data-card-delete]");
+    if (cardDelete) {
+      const config = enterpriseModuleConfig(state.activeTab);
+      if (!config?.deleteCard) return;
+      if (!confirm("Bu kart silinsin mi? Bu işlem geri alınamaz.")) return;
+      config.deleteCard(cardDelete.dataset.cardDelete);
+      clearEdit();
+      await persistState();
+      render();
+      flash("Kart silindi.");
+      return;
+    }
+
+    const movementDelete = event.target.closest("[data-movement-delete]");
+    if (movementDelete) {
+      const config = enterpriseModuleConfig(state.activeTab);
+      if (!config?.deleteMovement) return;
+      if (!confirm("Bu hareket silinsin mi? Bu işlem geri alınamaz.")) return;
+      config.deleteMovement(movementDelete.dataset.movementDelete);
+      clearEdit();
+      await persistState();
+      render();
+      flash("Hareket silindi.");
+      return;
+    }
+
     const clearFiltersButton = event.target.closest("#clearReportFilters");
     if (clearFiltersButton) {
       clearReportFilters();
@@ -1511,6 +1838,11 @@ function wireActions() {
       flash("Kullanıcı silindi.");
     } catch (error) {
       flash(error.message || "Kullanıcı silinemedi.", true);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      hideWorkspaceDrawer();
     }
   });
 }
@@ -1539,8 +1871,9 @@ function showAuthScreen() {
           </div>
           <div class="field">
             <label>Parola</label>
-            <input name="password" type="password" value="Admin123!" autocomplete="current-password" required />
+            <input name="password" type="password" autocomplete="current-password" placeholder="Parolanızı girin" required />
           </div>
+          <div class="auth-error" data-auth-error role="alert"></div>
           <button class="primary-btn" type="submit">Giriş Yap</button>
         </form>
       </div>
@@ -1736,7 +2069,7 @@ function buildExcelExport() {
     case "progress":
       return {
         filename: `${state.company.name.replaceAll(" ", "_").toLowerCase()}-hakediş-${stamp}.csv`,
-        headers: ["Tarih", "Numara", "Proje", "Cari", "Yüzde", "Tutar", "KDV", "Toplam", "Durum", "Not"],
+        headers: ["Tarih", "Numara", "Proje", "Cari", "Yüzde", "Tutar", "KDV", "KDV Tevkifat", "Stopaj", "Brüt Toplam", "Net Tahsilat", "Durum", "Not"],
         rows: state.progressBills.map((bill) => [
           datePretty(bill.date),
           bill.number,
@@ -1745,6 +2078,9 @@ function buildExcelExport() {
           bill.percentage,
           bill.amount,
           bill.vat,
+          bill.vatWithholdingAmount || 0,
+          bill.withholdingAmount || 0,
+          bill.grossTotal || bill.total,
           bill.total,
           bill.status,
           bill.note || "-",
@@ -1964,24 +2300,44 @@ function render() {
   renderMetrics();
   renderTopbarUser();
   const content = document.getElementById("content");
-  content.innerHTML = renderTab(state.activeTab);
+  content.innerHTML = decorateWorkspace(state.activeTab, renderTab(state.activeTab));
 }
 
 function renderNav() {
   const nav = document.getElementById("nav");
   const visibleItems = navItems.filter((item) => item.id !== "users" || currentUser?.user?.role === "admin");
-  nav.innerHTML = visibleItems
-    .map(
-      (item) => `
-        <button type="button" data-tab="${item.id}" class="${state.activeTab === item.id ? "active" : ""}">
-          <span>
-            <strong>${esc(item.label)}</strong><br />
-            <small>${esc(item.hint)}</small>
-          </span>
-          <span>→</span>
-        </button>
-      `,
-    )
+  const byId = new Map(visibleItems.map((item) => [item.id, item]));
+  nav.innerHTML = navGroups
+    .map((group, index) => {
+      const groupItems = group.items.map((id) => byId.get(id)).filter(Boolean);
+      if (!groupItems.length) return "";
+      const key = group.label;
+      const hasActive = groupItems.some((item) => item.id === state.activeTab);
+      const isOpen = workspaceUi.openNavGroups[key] ?? false;
+      return `
+        <section class="nav-group ${isOpen ? "open" : ""}">
+          <button type="button" class="nav-group-toggle ${group.nested ? "nav-parent-title" : ""}" data-nav-group="${esc(key)}" aria-expanded="${isOpen ? "true" : "false"}">
+            <span>${esc(group.label)}</span>
+            <span class="nav-group-caret">${isOpen ? "−" : "+"}</span>
+          </button>
+          <div class="nav-group-items ${group.nested ? "nav-submenu" : ""}">
+          ${groupItems
+            .map(
+              (item) => `
+                <button type="button" data-tab="${item.id}" class="${state.activeTab === item.id ? "active" : ""} ${group.nested ? "subnav-button" : ""}">
+                  <span class="nav-item-text">
+                    <strong>${esc(item.label)}</strong>
+                    <small>${esc(item.hint)}</small>
+                  </span>
+                  <span class="nav-arrow">›</span>
+                </button>
+              `,
+            )
+            .join("")}
+          </div>
+        </section>
+      `;
+    })
     .join("");
 }
 
@@ -1999,6 +2355,133 @@ function renderTopbarUser() {
   userBadge.innerHTML = currentUser?.user
     ? `<span class="pill">Aktif kullanıcı: ${esc(currentUser.user.display_name)} (${esc(currentUser.user.role)})</span>`
     : "";
+}
+
+function workspaceMeta(tab) {
+  const map = {
+    dashboard: { title: "Yönetim Merkezi", subtitle: "Genel durum, açık riskler ve proje akışı tek ekranda.", cardLabel: "Kart Aç", entryLabel: "Fiş Girişi" },
+    ledger: { title: "Genel Muhasebe Çalışma Alanı", subtitle: "Fiş motoru, muhasebe kayıtları ve manuel işlemler.", cardLabel: "Kart Aç", entryLabel: "Fiş Girişi" },
+    finance: { title: "Kasa Çalışma Alanı", subtitle: "Nakit tahsilat, ödeme ve kasa hareketleri.", cardLabel: "Cari Kart", entryLabel: "Kasa Fişi" },
+    warehouse: { title: "Stok Çalışma Alanı", subtitle: "Malzeme kartları ve depo hareketleri.", cardLabel: "Stok Kartı", entryLabel: "Stok Fişi" },
+    bank: { title: "Banka Çalışma Alanı", subtitle: "Hesaplar ve banka hareketleri.", cardLabel: "Hesap Kartı", entryLabel: "Banka Fişi" },
+    checks: { title: "Çek / Senet Çalışma Alanı", subtitle: "Portföy kartları ve vadeli takip.", cardLabel: "Portföy Kartı", entryLabel: "Çek / Senet Fişi" },
+    sales: { title: "Satış Çalışma Alanı", subtitle: "Müşteri kartı, satış faturası ve tahsilat akışı.", cardLabel: "Müşteri Kartı", entryLabel: "Satış Fişi" },
+    purchasing: { title: "Satınalma Çalışma Alanı", subtitle: "Tedarikçi kartı, fatura girişi ve ödeme planı.", cardLabel: "Tedarikçi Kartı", entryLabel: "Satınalma Fişi" },
+    partners: { title: "Cari Hesap Çalışma Alanı", subtitle: "Müşteri ve tedarikçi kartları ile açık bakiyeler.", cardLabel: "Cari Kart", entryLabel: "Cari Hareket" },
+    projects: { title: "İş Takibi Çalışma Alanı", subtitle: "Proje kartları ve şantiye akışı.", cardLabel: "Proje Kartı", entryLabel: "İş Fişi" },
+    documents: { title: "Evrak Çalışma Alanı", subtitle: "Dosya kartları ve takip kayıtları.", cardLabel: "Evrak Kartı", entryLabel: "Evrak Girişi" },
+    delivery: { title: "İrsaliye Çalışma Alanı", subtitle: "Sevkiyat kartları ve irsaliye girişi.", cardLabel: "Sevkiyat Kartı", entryLabel: "İrsaliye Fişi" },
+    progress: { title: "Hakediş Çalışma Alanı", subtitle: "Hakediş kartları ve tahakkuk girişi.", cardLabel: "Hakediş Kartı", entryLabel: "Hakediş Fişi" },
+    pnl: { title: "Kar Zarar Merkezi", subtitle: "Gelir, gider ve marj analizleri.", cardLabel: "Analiz Kartı", entryLabel: "Analiz Fişi" },
+    plans: { title: "Ödeme Planı Merkezi", subtitle: "Vade kartları ve plan girişleri.", cardLabel: "Plan Kartı", entryLabel: "Plan Fişi" },
+    reports: { title: "Raporlama Merkezi", subtitle: "Filtreli özetler, analizler ve dışa aktarma.", cardLabel: "Filtre Kartı", entryLabel: "Rapor Girişi" },
+    users: { title: "Kullanıcı Yönetimi", subtitle: "Yetki, hesap ve parola düzeni.", cardLabel: "Kullanıcı Kartı", entryLabel: "Hesap Girişi" },
+  };
+  return map[tab] || map.dashboard;
+}
+
+function decorateWorkspace(tab, html) {
+  const meta = workspaceMeta(tab);
+  return `
+    <section class="workspace-shell">
+      <header class="workspace-head">
+        <div>
+          <div class="section-label">Çalışma Alanı</div>
+          <h2 class="section-title">${esc(meta.title)}</h2>
+          <p class="section-subtitle">${esc(meta.subtitle)}</p>
+        </div>
+        <div class="workspace-actions">
+          <button type="button" class="workspace-action" data-workspace-action="card">${esc(meta.cardLabel)}</button>
+          <button type="button" class="workspace-action primary" data-workspace-action="entry">${esc(meta.entryLabel)}</button>
+          <button type="button" class="workspace-action ghost" data-workspace-action="list">Liste</button>
+        </div>
+      </header>
+      <div class="workspace-body">${html}</div>
+    </section>
+  `;
+}
+
+function focusWorkspaceSection(action) {
+  const content = document.getElementById("content");
+  if (!content) return;
+  const forms = Array.from(content.querySelectorAll("form"));
+  const target = action === "entry" ? forms[1] || forms[0] || null : forms[0] || null;
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    const focusable = target.querySelector("input, select, textarea, button");
+    if (focusable) focusable.focus({ preventScroll: true });
+    return;
+  }
+  const table = content.querySelector(".table-card, .table-wrap");
+  if (table) table.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function showWorkspaceDrawer(action) {
+  const drawer = document.getElementById("workspace-drawer");
+  if (!drawer) return;
+  const meta = workspaceMeta(state.activeTab);
+  const title = action === "entry" ? meta.entryLabel : action === "card" ? meta.cardLabel : "Liste";
+  const note =
+    action === "entry"
+      ? "Bu alan kayıt ve fiş oluşturma için ayrılmıştır."
+      : action === "card"
+        ? "Bu alan kart, master data ve ana kayıtlar için ayrılmıştır."
+        : "Bu alan mevcut kayıtları ve operasyon listesini gösterir.";
+
+  drawer.innerHTML = `
+    <div class="drawer-head">
+      <div>
+        <div class="section-label">${esc(meta.title)}</div>
+        <h2 class="section-title">${esc(title)}</h2>
+        <p class="section-subtitle">${esc(note)}</p>
+      </div>
+      <button type="button" class="drawer-close" data-drawer-close>Kapat</button>
+    </div>
+    <div class="drawer-panel">
+      <div class="drawer-card">
+        <h3>Hızlı Geçiş</h3>
+        <p>İlgili giriş alanına gidip işlem yapabilirsin. Kart ve fiş akışı bu panel üzerinden ayrıştırıldı.</p>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" class="workspace-action primary drawer-action" data-drawer-go="entry">Fiş girişine git</button>
+        <button type="button" class="workspace-action drawer-action" data-drawer-go="card">Kart alanına git</button>
+        <button type="button" class="workspace-action ghost drawer-action" data-drawer-go="list">Listeye git</button>
+      </div>
+    </div>
+  `;
+  drawer.classList.remove("hidden");
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden", "false");
+
+  let dim = document.getElementById("workspace-dim");
+  if (!dim) {
+    dim = document.createElement("div");
+    dim.id = "workspace-dim";
+    dim.className = "workspace-dim";
+    document.body.appendChild(dim);
+  }
+  dim.classList.add("open");
+  dim.addEventListener(
+    "click",
+    () => {
+      hideWorkspaceDrawer();
+    },
+    { once: true },
+  );
+}
+
+function hideWorkspaceDrawer() {
+  const drawer = document.getElementById("workspace-drawer");
+  if (drawer) {
+    drawer.classList.remove("open");
+    drawer.classList.add("hidden");
+    drawer.setAttribute("aria-hidden", "true");
+  }
+  const dim = document.getElementById("workspace-dim");
+  if (dim) {
+    dim.classList.remove("open");
+    dim.remove();
+  }
 }
 
 function renderMetrics() {
@@ -2049,6 +2532,9 @@ function renderMetrics() {
 }
 
 function renderTab(tab) {
+  const enterpriseModule = renderEnterpriseModule(tab);
+  if (enterpriseModule) return enterpriseModule;
+
   switch (tab) {
     case "dashboard":
       return renderDashboard();
@@ -2087,6 +2573,714 @@ function renderTab(tab) {
     default:
       return renderDashboard();
   }
+}
+
+function renderEnterpriseModule(tab) {
+  const config = enterpriseModuleConfig(tab);
+  if (!config) return "";
+  const view = workspaceUi.viewByTab[tab] || "";
+  const cards = config.cards();
+  const selectedId = workspaceUi.selectedByTab[tab] || cards[0]?.id || "";
+  const selected = cards.find((card) => card.id === selectedId) || cards[0] || null;
+  if (selected) workspaceUi.selectedByTab[tab] = selected.id;
+
+  return `
+    <div class="enterprise-module">
+      <div class="module-accordion" aria-label="${esc(config.title)} bölümleri">
+        ${[
+          ["cards", "Kartlar"],
+          ["movements", "Hareketler"],
+          ["reports", "Raporlama"],
+        ]
+          .map(
+            ([id, label]) => `
+              <section class="module-accordion-section ${view === id ? "open" : ""}">
+                <button type="button" class="module-accordion-title ${view === id ? "active" : ""}" data-module-view="${id}" aria-expanded="${view === id ? "true" : "false"}">
+                  <span>${esc(label)}</span>
+                  <span>${view === id ? "−" : "+"}</span>
+                </button>
+                <div class="module-accordion-body">
+                  ${id === "cards" && view === id ? renderModuleCards(config, cards, selected) : ""}
+                  ${id === "movements" && view === id ? renderModuleMovements(config, selected) : ""}
+                  ${id === "reports" && view === id ? renderModuleReports(config, selected) : ""}
+                </div>
+              </section>
+            `,
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderModuleCards(config, cards, selected) {
+  const editing = workspaceUi.editingByTab[state.activeTab];
+  const editingCard = editing?.type === "card" ? cards.find((card) => card.id === editing.id) : null;
+  return `
+    <div class="module-grid">
+      <section class="module-card">
+        <div class="section-head">
+          <div>
+            <div class="section-label">${esc(config.cardLabel || "Kartlar")}</div>
+            <h2 class="section-title">${esc(config.cardTitle)}</h2>
+            <p class="section-subtitle">${esc(config.cardSubtitle)}</p>
+          </div>
+          <span class="pill">${esc(String(cards.length))} kart</span>
+        </div>
+        ${editingCard ? `<div class="edit-banner"><strong>Düzenleme modu</strong><span>${esc(editingCard.title)}</span><button type="button" class="link-btn" data-edit-cancel>Vazgeç</button></div>` : ""}
+        ${config.cardForm ? config.cardForm(editingCard?.raw || null) : ""}
+      </section>
+      <section class="table-card">
+        <div class="section-head">
+          <div>
+            <div class="section-label">Liste</div>
+            <h2 class="section-title">Tanımlı kartlar</h2>
+          </div>
+          ${selected ? `<span class="pill">Seçili: ${esc(selected.title)}</span>` : ""}
+        </div>
+        ${renderCardListTable(config, cards)}
+      </section>
+    </div>
+  `;
+}
+
+function renderCardListTable(config, cards) {
+  return `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            ${config.cardColumns.map((column) => `<th>${esc(column.label)}</th>`).join("")}
+            <th>İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${cards.length
+            ? cards
+                .map(
+                  (card) => `
+                    <tr class="${workspaceUi.selectedByTab[state.activeTab] === card.id ? "selected-row" : ""}">
+                      ${config.cardColumns.map((column) => `<td>${esc(column.value(card))}</td>`).join("")}
+                      <td>
+                        <div class="row-actions">
+                          <button type="button" class="link-btn" data-card-select="${esc(card.id)}">Aç</button>
+                          ${config.cardForm ? `<button type="button" class="link-btn" data-card-edit="${esc(card.id)}">Düzenle</button>` : ""}
+                          ${config.deleteCard ? `<button type="button" class="link-btn danger-link" data-card-delete="${esc(card.id)}">Sil</button>` : ""}
+                        </div>
+                      </td>
+                    </tr>
+                  `,
+                )
+                .join("")
+            : `<tr><td colspan="${config.cardColumns.length + 1}" class="muted">Tanımlı kart yok.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderModuleMovements(config, selected) {
+  const movements = selected ? config.movements(selected) : [];
+  const editing = workspaceUi.editingByTab[state.activeTab];
+  const editingMovement = editing?.type === "movement" ? movements.find((movement) => movement.id === editing.id) : null;
+  return `
+    <div class="module-grid">
+      <section class="module-card">
+        ${renderSelectedCardSummary(config, selected)}
+        ${editingMovement ? `<div class="edit-banner"><strong>Hareket düzenleniyor</strong><span>${esc(config.movementTitle?.(editingMovement) || editingMovement.reference || editingMovement.number || editingMovement.id)}</span><button type="button" class="link-btn" data-edit-cancel>Vazgeç</button></div>` : ""}
+        ${selected && config.movementForm ? config.movementForm(selected, editingMovement || null) : ""}
+      </section>
+      <section class="table-card">
+        <div class="section-head">
+          <div>
+            <div class="section-label">Hareketler</div>
+            <h2 class="section-title">${esc(selected ? `${selected.title} hareketleri` : "Kart seçiniz")}</h2>
+          </div>
+          <span class="pill">${esc(String(movements.length))} kayıt</span>
+        </div>
+        ${renderMovementTable(config, movements)}
+      </section>
+    </div>
+  `;
+}
+
+function renderSelectedCardSummary(config, selected) {
+  if (!selected) {
+    return `
+      <div class="empty-state">Hareketleri görmek için önce Kartlar sekmesinden bir kayıt seçin.</div>
+    `;
+  }
+  return `
+    <div class="section-head">
+      <div>
+        <div class="section-label">Seçili kart</div>
+        <h2 class="section-title">${esc(selected.title)}</h2>
+        <p class="section-subtitle">${esc(selected.subtitle || "")}</p>
+      </div>
+      <button type="button" class="ghost-btn" data-module-view="cards">Kartlara dön</button>
+    </div>
+    <div class="card-kpis">
+      ${(config.kpis ? config.kpis(selected) : [])
+        .map(
+          (kpi) => `
+            <div>
+              <span>${esc(kpi.label)}</span>
+              <strong>${esc(kpi.value)}</strong>
+            </div>
+          `,
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderMovementTable(config, movements) {
+  const hasActions = Boolean(config.editMovement || config.deleteMovement);
+  return `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>${config.movementColumns.map((column) => `<th>${esc(column.label)}</th>`).join("")}${hasActions ? "<th>İşlem</th>" : ""}</tr>
+        </thead>
+        <tbody>
+          ${movements.length
+            ? movements
+                .map(
+                  (movement) => `
+                    <tr>
+                      ${config.movementColumns.map((column) => `<td>${esc(column.value(movement))}</td>`).join("")}
+                      ${
+                        hasActions
+                          ? `<td>
+                              <div class="row-actions">
+                                ${config.editMovement ? `<button type="button" class="link-btn" data-movement-edit="${esc(movement.id)}">Düzenle</button>` : ""}
+                                ${config.deleteMovement ? `<button type="button" class="link-btn danger-link" data-movement-delete="${esc(movement.id)}">Sil</button>` : ""}
+                              </div>
+                            </td>`
+                          : ""
+                      }
+                    </tr>
+                  `,
+                )
+                .join("")
+            : `<tr><td colspan="${config.movementColumns.length + (hasActions ? 1 : 0)}" class="muted">Seçili karta ait hareket bulunamadı.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderModuleReports(config, selected) {
+  if (!selected) return `<div class="empty-state">Raporlama için önce bir kart seçin.</div>`;
+  const report = config.report(selected);
+  return `
+    <section class="report-card">
+      <div class="section-head">
+        <div>
+          <div class="section-label">Raporlama</div>
+          <h2 class="section-title">${esc(selected.title)} raporu</h2>
+          <p class="section-subtitle">Kart bazlı özet, risk ve son hareket bilgileri.</p>
+        </div>
+        <button type="button" class="ghost-btn" data-module-view="cards">Kart değiştir</button>
+      </div>
+      <div class="report-summary-grid">
+        ${report
+          .map(
+            (item) => `
+              <article>
+                <span>${esc(item.label)}</span>
+                <strong>${esc(item.value)}</strong>
+                <small>${esc(item.note || "")}</small>
+              </article>
+            `,
+          )
+          .join("")}
+      </div>
+    </section>
+  `;
+}
+
+function enterpriseModuleConfig(tab) {
+  const configs = {
+    finance: () => cashModuleConfig(),
+    bank: () => bankModuleConfig(),
+    warehouse: () => stockModuleConfig(),
+    partners: () => partnerModuleConfig(),
+    projects: () => projectModuleConfig(),
+    checks: () => checkModuleConfig(),
+    plans: () => planModuleConfig(),
+    sales: () => invoiceModuleConfig("sales"),
+    purchasing: () => invoiceModuleConfig("purchasing"),
+  };
+  return configs[tab]?.() || null;
+}
+
+function cashModuleConfig() {
+  return {
+    title: "Kasa",
+    cardCollection: "cashBoxes",
+    movementCollection: "cashTransactions",
+    cardLabel: "Kasa kartları",
+    cardTitle: "Kasa tanımları",
+    cardSubtitle: "Tanımlanan kasalar listelenir; hareket ve raporlar seçili kasa üzerinden izlenir.",
+    cards: () =>
+      (state.cashBoxes || []).map((box) => ({
+        id: box.id,
+        title: box.name,
+        subtitle: `${box.code} / ${box.currency}`,
+        raw: box,
+      })),
+    cardColumns: [
+      { label: "Kod", value: (card) => card.raw.code },
+      { label: "Kasa", value: (card) => card.raw.name },
+      { label: "Hesap", value: (card) => card.raw.accountId },
+      { label: "Açılış", value: (card) => money(card.raw.openingBalance || 0) },
+    ],
+    cardForm: (item = null) => `
+      <form class="form-grid three" data-form="cash-box">
+        ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+        <div class="field"><label>Kasa Kodu</label><input name="code" type="text" value="${esc(item?.code || "1000-02")}" required /></div>
+        <div class="field"><label>Kasa Adı</label><input name="name" type="text" value="${esc(item?.name || "")}" required /></div>
+        <div class="field"><label>Bağlı Hesap</label><select name="accountId"><option value="1000">1000 - Kasa</option></select></div>
+        <div class="field"><label>Para Birimi</label><input name="currency" type="text" value="${esc(item?.currency || state.company.currency || "TRY")}" /></div>
+        <div class="field"><label>Açılış Bakiyesi</label><input name="openingBalance" type="number" step="0.01" value="${esc(String(item?.openingBalance ?? 0))}" /></div>
+        <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Kasa Kartını Güncelle" : "Kasa Kartı Aç"}</button></div>
+      </form>
+    `,
+    movements: (card) =>
+      state.cashTransactions.filter((tx) => (tx.cashBoxId ? tx.cashBoxId === card.id : card.raw.accountId === tx.cashAccount)),
+    editMovement: true,
+    deleteMovement: (id) => removeById(state.cashTransactions, id),
+    deleteCard: (id) => {
+      removeById(state.cashBoxes, id);
+      state.cashTransactions = state.cashTransactions.filter((tx) => tx.cashBoxId !== id);
+      if (workspaceUi.selectedByTab.finance === id) delete workspaceUi.selectedByTab.finance;
+    },
+    movementColumns: [
+      { label: "Tarih", value: (tx) => datePretty(tx.date) },
+      { label: "Yön", value: (tx) => (tx.direction === "collection" ? "Tahsilat" : "Ödeme") },
+      { label: "Cari", value: (tx) => tx.partnerName || "-" },
+      { label: "Tutar", value: (tx) => money(tx.amount) },
+      { label: "Referans", value: (tx) => tx.reference || "-" },
+    ],
+    movementForm: (card, item = null) => `
+      <form class="form-grid three" data-form="payment">
+        ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+        <input name="cashBoxId" type="hidden" value="${esc(card.id)}" />
+        <input name="cashAccount" type="hidden" value="${esc(card.raw.accountId)}" />
+        <div class="field"><label>Tarih</label><input name="date" type="date" value="${esc(item?.date || todayISO())}" required /></div>
+        <div class="field"><label>Cari</label><select name="partnerId" required>${partnerOptions("", item?.partnerId)}</select></div>
+        <div class="field"><label>İşlem</label><select name="direction"><option value="collection"${selectedOption("collection", item?.direction)}>Tahsilat</option><option value="payment"${selectedOption("payment", item?.direction)}>Ödeme</option></select></div>
+        <div class="field"><label>Tutar</label><input name="amount" type="number" min="0" step="0.01" value="${esc(String(item?.amount ?? ""))}" required /></div>
+        <div class="field"><label>Referans</label><input name="reference" type="text" value="${esc(item?.reference || "")}" /></div>
+        <div class="field"><label>Açıklama</label><input name="note" type="text" value="${esc(item?.note || "")}" /></div>
+        <input name="method" type="hidden" value="${esc(card.raw.name)}" />
+        <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Kasa Hareketini Güncelle" : "Kasa Hareketi İşle"}</button></div>
+      </form>
+    `,
+    kpis: (card) => {
+      const movements = state.cashTransactions.filter((tx) => (tx.cashBoxId ? tx.cashBoxId === card.id : card.raw.accountId === tx.cashAccount));
+      const inTotal = movements.filter((tx) => tx.direction === "collection").reduce((sum, tx) => sum + tx.amount, 0);
+      const outTotal = movements.filter((tx) => tx.direction === "payment").reduce((sum, tx) => sum + tx.amount, 0);
+      return [
+        { label: "Giriş", value: money(inTotal) },
+        { label: "Çıkış", value: money(outTotal) },
+        { label: "Net", value: money((card.raw.openingBalance || 0) + inTotal - outTotal) },
+      ];
+    },
+    report: (card) => {
+      const kpis = cashModuleConfig().kpis(card);
+      return [
+        ...kpis.map((kpi) => ({ ...kpi, note: "Seçili kasa bazında" })),
+        { label: "Hareket Adedi", value: String(cashModuleConfig().movements(card).length), note: "Kasa fişi" },
+      ];
+    },
+  };
+}
+
+function bankModuleConfig() {
+  return {
+    title: "Banka",
+    cardCollection: "bankAccounts",
+    movementCollection: "bankTransactions",
+    cardLabel: "Banka kartları",
+    cardTitle: "Banka hesap kartları",
+    cardSubtitle: "Banka hesabı seçildiğinde sadece o hesaba ait hareketler ve raporlar gösterilir.",
+    cards: () => state.bankAccounts.map((account) => ({ id: account.id, title: account.name, subtitle: account.iban || account.code, raw: account })),
+    cardColumns: [
+      { label: "Kod", value: (card) => card.raw.code },
+      { label: "Hesap", value: (card) => card.raw.name },
+      { label: "IBAN", value: (card) => card.raw.iban || "-" },
+      { label: "Bakiye", value: (card) => money(card.raw.balance) },
+    ],
+    cardForm: (item = null) => `
+      <form class="form-grid three" data-form="bank-account">
+        ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+        <div class="field"><label>Hesap Kodu</label><input name="code" type="text" value="${esc(item?.code || "1020-02")}" required /></div>
+        <div class="field"><label>Hesap Adı</label><input name="name" type="text" value="${esc(item?.name || "")}" required /></div>
+        <div class="field"><label>IBAN</label><input name="iban" type="text" value="${esc(item?.iban || "")}" /></div>
+        <div class="field"><label>Başlangıç Bakiyesi</label><input name="balance" type="number" min="0" step="0.01" value="${esc(String(item?.balance ?? 0))}" /></div>
+        <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Banka Kartını Güncelle" : "Banka Kartı Aç"}</button></div>
+      </form>
+    `,
+    movements: (card) => state.bankTransactions.filter((tx) => tx.bankAccountId === card.id),
+    editMovement: true,
+    deleteMovement: (id) => removeById(state.bankTransactions, id),
+    deleteCard: (id) => {
+      removeById(state.bankAccounts, id);
+      state.bankTransactions = state.bankTransactions.filter((tx) => tx.bankAccountId !== id);
+      if (workspaceUi.selectedByTab.bank === id) delete workspaceUi.selectedByTab.bank;
+    },
+    movementColumns: [
+      { label: "Tarih", value: (tx) => datePretty(tx.date) },
+      { label: "Yön", value: (tx) => (tx.direction === "in" ? "Giriş" : "Çıkış") },
+      { label: "Tutar", value: (tx) => money(tx.amount) },
+      { label: "Referans", value: (tx) => tx.reference || "-" },
+      { label: "Not", value: (tx) => tx.note || "-" },
+    ],
+    movementForm: (card, item = null) => `
+      <form class="form-grid three" data-form="bank-transaction">
+        ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+        <input name="bankAccountId" type="hidden" value="${esc(card.id)}" />
+        <div class="field"><label>Tarih</label><input name="date" type="date" value="${esc(item?.date || todayISO())}" required /></div>
+        <div class="field"><label>Yön</label><select name="direction"><option value="in"${selectedOption("in", item?.direction)}>Giriş</option><option value="out"${selectedOption("out", item?.direction)}>Çıkış</option></select></div>
+        <div class="field"><label>Tutar</label><input name="amount" type="number" min="0" step="0.01" value="${esc(String(item?.amount ?? ""))}" required /></div>
+        <div class="field"><label>Referans</label><input name="reference" type="text" value="${esc(item?.reference || "")}" /></div>
+        <div class="field"><label>Proje</label><select name="projectId"><option value="">Bağlama yok</option>${projectOptions(item?.projectId || "")}</select></div>
+        <div class="field"><label>Açıklama</label><input name="note" type="text" value="${esc(item?.note || "")}" /></div>
+        <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Banka Hareketini Güncelle" : "Banka Hareketi İşle"}</button></div>
+      </form>
+    `,
+    kpis: (card) => [{ label: "Bakiye", value: money(card.raw.balance) }, { label: "Hareket", value: String(bankModuleConfig().movements(card).length) }],
+    report: (card) => bankModuleConfig().kpis(card).map((kpi) => ({ ...kpi, note: "Seçili banka hesabı" })),
+  };
+}
+
+function stockModuleConfig() {
+  return simpleModuleConfig({
+    title: "Stok",
+    cardCollection: "stockItems",
+    movementCollection: "stockMovements",
+    cardLabel: "Stok kartları",
+    cardTitle: "Malzeme kartları",
+    cardSubtitle: "Stok hareketleri seçili malzeme kartına göre listelenir.",
+    cards: state.stockItems.map((item) => ({ id: item.id, title: item.name, subtitle: item.code, raw: item })),
+    cardColumns: [
+      { label: "Kod", value: (c) => c.raw.code },
+      { label: "Malzeme", value: (c) => c.raw.name },
+      { label: "Stok", value: (c) => `${c.raw.quantity} ${c.raw.unit}` },
+      { label: "Birim Maliyet", value: (c) => money(c.raw.cost) },
+    ],
+    movements: (card) => state.stockMovements.filter((move) => move.itemId === card.id),
+    movementColumns: [
+      { label: "Tarih", value: (m) => datePretty(m.date) },
+      { label: "Tip", value: (m) => m.type },
+      { label: "Miktar", value: (m) => String(m.quantity) },
+      { label: "Tutar", value: (m) => money(m.totalCost) },
+    ],
+    cardForm: (item) => renderWarehouseCardFormOnly(item),
+    movementForm: (card, item) => renderWarehouseMovementFormOnly(item || { itemId: card.id }),
+  });
+}
+
+function partnerModuleConfig() {
+  return simpleModuleConfig({
+    title: "Cari",
+    cardCollection: "partners",
+    cardLabel: "Cari kartlar",
+    cardTitle: "Müşteri / tedarikçi kartları",
+    cardSubtitle: "Cari seçildiğinde açık planlar, tahsilat/ödeme ve muhasebe hareketleri kart bazında görülür.",
+    cards: state.partners.map((p) => ({ id: p.id, title: p.name, subtitle: p.type, raw: p })),
+    cardColumns: [
+      { label: "Cari", value: (c) => c.raw.name },
+      { label: "Tür", value: (c) => c.raw.type },
+      { label: "Bakiye", value: (c) => money(partnerBalance(c.id)) },
+    ],
+    movements: (card) => state.journalEntries.filter((entry) => entry.partnerId === card.id),
+    movementColumns: [
+      { label: "Tarih", value: (m) => datePretty(m.date) },
+      { label: "Modül", value: (m) => moduleLabel(m.module) },
+      { label: "Açıklama", value: (m) => m.description },
+      { label: "Referans", value: (m) => m.reference || "-" },
+    ],
+    cardForm: (item) => renderPartnersCardFormOnly(item),
+    movementForm: () => `<div class="empty-state">Cari hareketler satış, satınalma, kasa ve banka fişlerinden oluşur.</div>`,
+  });
+}
+
+function projectModuleConfig() {
+  return simpleModuleConfig({
+    title: "Proje",
+    cardCollection: "projects",
+    cardLabel: "Proje kartları",
+    cardTitle: "İş / proje kartları",
+    cardSubtitle: "Seçili projeye bağlı fişler, evraklar, irsaliyeler ve kârlılık raporu izlenir.",
+    cards: state.projects.map((p) => ({ id: p.id, title: p.name, subtitle: p.code, raw: p })),
+    cardColumns: [
+      { label: "Kod", value: (c) => c.raw.code },
+      { label: "Proje", value: (c) => c.raw.name },
+      { label: "Durum", value: (c) => c.raw.status },
+      { label: "Bütçe", value: (c) => `${money(c.raw.budgetRevenue)} / ${money(c.raw.budgetCost)}` },
+    ],
+    movements: (card) => state.journalEntries.filter((entry) => entry.projectId === card.id),
+    movementColumns: [
+      { label: "Tarih", value: (m) => datePretty(m.date) },
+      { label: "Modül", value: (m) => moduleLabel(m.module) },
+      { label: "Açıklama", value: (m) => m.description },
+      { label: "Referans", value: (m) => m.reference || "-" },
+    ],
+    cardForm: (item) => renderProjectsCardFormOnly(item),
+    movementForm: () => `<div class="empty-state">Proje hareketleri bağlı modüllerden otomatik oluşur.</div>`,
+  });
+}
+
+function checkModuleConfig() {
+  return simpleModuleConfig({
+    title: "Çek / Senet",
+    cardCollection: "checks",
+    cardLabel: "Portföy kartları",
+    cardTitle: "Çek ve senet kartları",
+    cardSubtitle: "Her kıymetli evrak ayrı kart olarak izlenir; durum ve vade raporu kart bazındadır.",
+    cards: state.checks.map((c) => ({ id: c.id, title: c.serial, subtitle: `${c.type} / ${c.partnerName}`, raw: c })),
+    cardColumns: [
+      { label: "Seri", value: (c) => c.raw.serial },
+      { label: "Tip", value: (c) => c.raw.type },
+      { label: "Cari", value: (c) => c.raw.partnerName },
+      { label: "Tutar", value: (c) => money(c.raw.amount) },
+      { label: "Vade", value: (c) => datePretty(c.raw.dueDate) },
+    ],
+    movements: (card) => [card.raw],
+    movementColumns: [
+      { label: "Keşide", value: (m) => datePretty(m.issueDate) },
+      { label: "Vade", value: (m) => datePretty(m.dueDate) },
+      { label: "Durum", value: (m) => m.status },
+      { label: "Not", value: (m) => m.note || "-" },
+    ],
+    cardForm: (item) => renderChecksCardFormOnly(item),
+    movementForm: () => `<div class="empty-state">Çek/Senet tahsil, ciro ve ödeme hareketleri durum güncellemesiyle izlenir.</div>`,
+  });
+}
+
+function planModuleConfig() {
+  return simpleModuleConfig({
+    title: "Ödeme Planı",
+    cardCollection: "paymentPlans",
+    cardLabel: "Plan kartları",
+    cardTitle: "Vadeli plan kartları",
+    cardSubtitle: "Her plan satırı karttır; tahsilat ve ödeme hareketleri planı kapatır.",
+    cards: state.paymentPlans.map((p) => ({ id: p.id, title: p.title, subtitle: p.partnerName, raw: p })),
+    cardColumns: [
+      { label: "Plan", value: (c) => c.raw.title },
+      { label: "Cari", value: (c) => c.raw.partnerName },
+      { label: "Vade", value: (c) => datePretty(c.raw.dueDate) },
+      { label: "Açık", value: (c) => money(planOpenAmount(c.raw)) },
+    ],
+    movements: (card) => card.raw.allocations || [],
+    movementColumns: [
+      { label: "Tarih", value: (m) => datePretty(m.date) },
+      { label: "Tutar", value: (m) => money(m.amount) },
+      { label: "Referans", value: (m) => m.reference || "-" },
+      { label: "Not", value: (m) => m.note || "-" },
+    ],
+    cardForm: (item) => renderPlansCardFormOnly(item),
+    movementForm: () => `<div class="empty-state">Plan hareketleri kasa/banka tahsilat ve ödeme fişleri ile işlenir.</div>`,
+  });
+}
+
+function invoiceModuleConfig(kind) {
+  const isSales = kind === "sales";
+  const list = isSales ? state.invoices : state.purchaseBills;
+  return simpleModuleConfig({
+    title: isSales ? "Satış" : "Satınalma",
+    cardCollection: isSales ? "invoices" : "purchaseBills",
+    cardLabel: isSales ? "Fatura kartları" : "Alış fatura kartları",
+    cardTitle: isSales ? "Satış faturaları" : "Satınalma faturaları",
+    cardSubtitle: "Fatura seçildiğinde bağlı muhasebe ve ödeme planı hareketleri gösterilir.",
+    cards: list.map((item) => ({ id: item.id, title: item.number, subtitle: item.description || "", raw: item })),
+    cardColumns: [
+      { label: "No", value: (c) => c.raw.number },
+      { label: "Tarih", value: (c) => datePretty(c.raw.date) },
+      { label: "Tutar", value: (c) => money(c.raw.total) },
+      { label: "Durum", value: (c) => c.raw.status },
+    ],
+    movements: (card) => state.journalEntries.filter((entry) => entry.reference === card.raw.number),
+    movementColumns: [
+      { label: "Tarih", value: (m) => datePretty(m.date) },
+      { label: "Açıklama", value: (m) => m.description },
+      { label: "Modül", value: (m) => moduleLabel(m.module) },
+      { label: "Referans", value: (m) => m.reference || "-" },
+    ],
+    cardForm: (item) => (isSales ? renderSalesCardFormOnly(item) : renderPurchasingCardFormOnly(item)),
+    movementForm: () => `<div class="empty-state">Fatura hareketleri muhasebe ve ödeme planı üzerinden oluşur.</div>`,
+  });
+}
+
+function simpleModuleConfig(config) {
+  return {
+    ...config,
+    cards: () => config.cards,
+    deleteCard:
+      config.deleteCard ||
+      (config.cardCollection
+        ? (id) => {
+            removeById(state[config.cardCollection], id);
+            if (workspaceUi.selectedByTab[state.activeTab] === id) delete workspaceUi.selectedByTab[state.activeTab];
+          }
+        : null),
+    editMovement: Boolean(config.movementCollection),
+    deleteMovement:
+      config.deleteMovement ||
+      (config.movementCollection
+        ? (id) => {
+            removeById(state[config.movementCollection], id);
+          }
+        : null),
+    kpis: (card) => [
+      { label: "Hareket", value: String(config.movements(card).length) },
+      { label: "Kart", value: card.title },
+    ],
+    report: (card) => [
+      { label: "Kart", value: card.title, note: card.subtitle || "" },
+      { label: "Hareket Adedi", value: String(config.movements(card).length), note: "Seçili kart bazında" },
+      { label: "Son Durum", value: config.cardColumns.at(-1)?.value(card) || "-", note: "Kart özeti" },
+    ],
+  };
+}
+
+function partnerBalance(partnerId) {
+  return state.journalEntries.reduce((sum, entry) => {
+    if (entry.partnerId !== partnerId) return sum;
+    return sum + entry.lines.reduce((lineSum, line) => lineSum + (line.debit || 0) - (line.credit || 0), 0);
+  }, 0);
+}
+
+function renderWarehouseCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="stock-item">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Kod</label><input name="code" type="text" value="${esc(item?.code || "")}" required /></div>
+      <div class="field"><label>Malzeme Adı</label><input name="name" type="text" value="${esc(item?.name || "")}" required /></div>
+      <div class="field"><label>Birim</label><input name="unit" type="text" value="${esc(item?.unit || "adet")}" required /></div>
+      <div class="field"><label>Kategori</label><input name="category" type="text" value="${esc(item?.category || "")}" /></div>
+      <div class="field"><label>Min. Seviye</label><input name="minLevel" type="number" value="${esc(String(item?.minLevel ?? 0))}" /></div>
+      <div class="field"><label>Başlangıç Miktarı</label><input name="quantity" type="number" value="${esc(String(item?.quantity ?? 0))}" /></div>
+      <div class="field"><label>Birim Maliyet</label><input name="cost" type="number" step="0.01" value="${esc(String(item?.cost ?? 0))}" /></div>
+      <div class="field"><label>Proje</label><select name="projectId"><option value="">Bağlama yok</option>${projectOptions(item?.projectId || "")}</select></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Stok Kartını Güncelle" : "Stok Kartı Aç"}</button></div>
+    </form>
+  `;
+}
+
+function renderWarehouseMovementFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="stock-movement">
+      ${item?.id ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Tarih</label><input name="date" type="date" value="${esc(item?.date || todayISO())}" required /></div>
+      <div class="field"><label>Stok Kartı</label><select name="itemId" required>${stockOptions(item?.itemId || "")}</select></div>
+      <div class="field"><label>Hareket Tipi</label><select name="type"><option value="in"${selectedOption("in", item?.type)}>Giriş</option><option value="out"${selectedOption("out", item?.type)}>Çıkış</option><option value="adjustment_in"${selectedOption("adjustment_in", item?.type)}>Artırma Düzeltme</option><option value="adjustment_out"${selectedOption("adjustment_out", item?.type)}>Azaltma Düzeltme</option></select></div>
+      <div class="field"><label>Miktar</label><input name="quantity" type="number" min="0" step="0.01" value="${esc(String(item?.quantity ?? ""))}" required /></div>
+      <div class="field"><label>Birim Maliyet</label><input name="unitCost" type="number" min="0" step="0.01" value="${esc(String(item?.unitCost ?? ""))}" required /></div>
+      <div class="field"><label>Proje</label><select name="projectId"><option value="">Bağlama yok</option>${projectOptions(item?.projectId || "")}</select></div>
+      <div class="field"><label>Açıklama</label><input name="note" type="text" value="${esc(item?.note || "")}" /></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item?.id ? "Stok Hareketini Güncelle" : "Stok Hareketi İşle"}</button></div>
+    </form>
+  `;
+}
+
+function renderPartnersCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="partner">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Cari Ünvan</label><input name="name" type="text" value="${esc(item?.name || "")}" required /></div>
+      <div class="field"><label>Tür</label><select name="type"><option value="customer"${selectedOption("customer", item?.type)}>Müşteri</option><option value="supplier"${selectedOption("supplier", item?.type)}>Tedarikçi</option></select></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Cari Kartı Güncelle" : "Cari Kart Aç"}</button></div>
+    </form>
+  `;
+}
+
+function renderProjectsCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="project">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Kod</label><input name="code" type="text" value="${esc(item?.code || "")}" required /></div>
+      <div class="field"><label>Proje Adı</label><input name="name" type="text" value="${esc(item?.name || "")}" required /></div>
+      <div class="field"><label>Durum</label><select name="status"><option value="plan"${selectedOption("plan", item?.status)}>Plan</option><option value="devam"${selectedOption("devam", item?.status)}>Devam</option><option value="kapali"${selectedOption("kapali", item?.status)}>Kapalı</option></select></div>
+      <div class="field"><label>Bütçe Gelir</label><input name="budgetRevenue" type="number" step="0.01" value="${esc(String(item?.budgetRevenue ?? ""))}" /></div>
+      <div class="field"><label>Bütçe Maliyet</label><input name="budgetCost" type="number" step="0.01" value="${esc(String(item?.budgetCost ?? ""))}" /></div>
+      <div class="field"><label>Başlangıç</label><input name="startDate" type="date" value="${esc(item?.startDate || todayISO())}" /></div>
+      <div class="field"><label>Bitiş</label><input name="endDate" type="date" value="${esc(item?.endDate || addDays(todayISO(), 90))}" /></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Proje Kartını Güncelle" : "Proje Kartı Aç"}</button></div>
+    </form>
+  `;
+}
+
+function renderChecksCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="check">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Tip</label><select name="type"><option value="cek"${selectedOption("cek", item?.type)}>Çek</option><option value="senet"${selectedOption("senet", item?.type)}>Senet</option></select></div>
+      <div class="field"><label>Taraf</label><select name="partyType"><option value="incoming"${selectedOption("incoming", item?.partyType)}>Alınan</option><option value="outgoing"${selectedOption("outgoing", item?.partyType)}>Verilen</option></select></div>
+      <div class="field"><label>Cari</label><select name="partnerId" required>${partnerOptions("", item?.partnerId)}</select></div>
+      <div class="field"><label>Seri / No</label><input name="serial" type="text" value="${esc(item?.serial || "")}" required /></div>
+      <div class="field"><label>Banka Adı</label><input name="bankName" type="text" value="${esc(item?.bankName || "")}" /></div>
+      <div class="field"><label>Tutar</label><input name="amount" type="number" step="0.01" value="${esc(String(item?.amount ?? ""))}" required /></div>
+      <div class="field"><label>Keşide</label><input name="issueDate" type="date" value="${esc(item?.issueDate || todayISO())}" /></div>
+      <div class="field"><label>Vade</label><input name="dueDate" type="date" value="${esc(item?.dueDate || addDays(todayISO(), 30))}" /></div>
+      <div class="field"><label>Durum</label><select name="status"><option value="portfoy"${selectedOption("portfoy", item?.status)}>Portföy</option><option value="tahsil"${selectedOption("tahsil", item?.status)}>Tahsil</option><option value="odendi"${selectedOption("odendi", item?.status)}>Ödendi</option></select></div>
+      <div class="field"><label>Not</label><input name="note" type="text" value="${esc(item?.note || "")}" /></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Portföy Kartını Güncelle" : "Portföy Kartı Aç"}</button></div>
+    </form>
+  `;
+}
+
+function renderPlansCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="plan">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Başlık</label><input name="title" type="text" value="${esc(item?.title || "")}" required /></div>
+      <div class="field"><label>Yön</label><select name="direction"><option value="receivable"${selectedOption("receivable", item?.direction)}>Alacak</option><option value="payable"${selectedOption("payable", item?.direction)}>Borç</option></select></div>
+      <div class="field"><label>Cari</label><select name="partnerId" required>${partnerOptions("", item?.partnerId)}</select></div>
+      <div class="field"><label>Proje</label><select name="projectId"><option value="">Bağlama yok</option>${projectOptions(item?.projectId || "")}</select></div>
+      <div class="field"><label>Tarih</label><input name="date" type="date" value="${esc(item?.date || todayISO())}" /></div>
+      <div class="field"><label>Vade</label><input name="dueDate" type="date" value="${esc(item?.dueDate || addDays(todayISO(), 30))}" /></div>
+      <div class="field"><label>Tutar</label><input name="amount" type="number" step="0.01" value="${esc(String(item?.amount ?? ""))}" required /></div>
+      <div class="field"><label>Not</label><input name="notes" type="text" value="${esc(item?.notes || "")}" /></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Plan Kartını Güncelle" : "Plan Kartı Aç"}</button></div>
+    </form>
+  `;
+}
+
+function renderSalesCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="sales">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Tarih</label><input name="date" type="date" value="${esc(item?.date || todayISO())}" /></div>
+      <div class="field"><label>Müşteri</label><select name="customerId" required>${partnerOptions("customer", item?.customerId)}</select></div>
+      <div class="field"><label>Proje</label><select name="projectId"><option value="">Bağlama yok</option>${projectOptions(item?.projectId || "")}</select></div>
+      <div class="field"><label>Net Tutar</label><input name="netAmount" type="number" step="0.01" value="${esc(String(item?.net ?? ""))}" required /></div>
+      <div class="field"><label>KDV %</label><input name="vatRate" type="number" value="${esc(String(item?.vatRate ?? 20))}" /></div>
+      <div class="field"><label>Vade</label><input name="dueDate" type="date" value="${esc(item?.dueDate || addDays(todayISO(), 30))}" /></div>
+      <div class="field"><label>Açıklama</label><input name="description" type="text" value="${esc(item?.description || "")}" /></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Satış Faturasını Güncelle" : "Satış Faturası Aç"}</button></div>
+    </form>
+  `;
+}
+
+function renderPurchasingCardFormOnly(item = null) {
+  return `
+    <form class="form-grid three" data-form="purchase">
+      ${item ? `<input name="id" type="hidden" value="${esc(item.id)}" />` : ""}
+      <div class="field"><label>Tarih</label><input name="date" type="date" value="${esc(item?.date || todayISO())}" /></div>
+      <div class="field"><label>Tedarikçi</label><select name="supplierId" required>${partnerOptions("supplier", item?.supplierId)}</select></div>
+      <div class="field"><label>Proje</label><select name="projectId"><option value="">Bağlama yok</option>${projectOptions(item?.projectId || "")}</select></div>
+      <div class="field"><label>Gider Hesabı</label><select name="expenseAccount"><option value="6210"${selectedOption("6210", item?.expenseAccount)}>6210 - Satılan Hizmet Maliyeti</option><option value="7400"${selectedOption("7400", item?.expenseAccount)}>7400 - Genel Yönetim Giderleri</option></select></div>
+      <div class="field"><label>Net Tutar</label><input name="netAmount" type="number" step="0.01" value="${esc(String(item?.net ?? ""))}" required /></div>
+      <div class="field"><label>KDV %</label><input name="vatRate" type="number" value="${esc(String(item?.vatRate ?? 20))}" /></div>
+      <div class="field"><label>Vade</label><input name="dueDate" type="date" value="${esc(item?.dueDate || addDays(todayISO(), 30))}" /></div>
+      <div class="field"><label>Açıklama</label><input name="description" type="text" value="${esc(item?.description || "")}" /></div>
+      <div class="field"><label>&nbsp;</label><button class="primary-btn" type="submit">${item ? "Alış Faturasını Güncelle" : "Alış Faturası Aç"}</button></div>
+    </form>
+  `;
 }
 
 function renderDashboard() {
@@ -3606,7 +4800,10 @@ function renderDelivery() {
 }
 
 function renderProgress() {
-  const totalGross = state.progressBills.reduce((sum, bill) => sum + bill.total, 0);
+  const totalGross = state.progressBills.reduce((sum, bill) => sum + (bill.grossTotal || bill.total || 0), 0);
+  const totalNet = state.progressBills.reduce((sum, bill) => sum + (bill.total || 0), 0);
+  const totalVatWithholding = state.progressBills.reduce((sum, bill) => sum + (bill.vatWithholdingAmount || 0), 0);
+  const totalWithholding = state.progressBills.reduce((sum, bill) => sum + (bill.withholdingAmount || 0), 0);
   const averageProgress = state.progressBills.length
     ? state.progressBills.reduce((sum, bill) => sum + bill.percentage, 0) / state.progressBills.length
     : 0;
@@ -3622,12 +4819,17 @@ function renderProgress() {
         <article class="metric-card">
           <div class="metric-label">Toplam Tutar</div>
           <div class="metric-value">${esc(money(totalGross))}</div>
-          <div class="metric-note">KDV dahil hakediş hacmi</div>
+          <div class="metric-note">Brüt KDV dahil hakediş hacmi</div>
         </article>
         <article class="metric-card">
-          <div class="metric-label">Ortalama İlerleme</div>
-          <div class="metric-value">${esc(`${averageProgress.toFixed(1)}%`)}</div>
-          <div class="metric-note">Projelerin ortalama iş seviyesi</div>
+          <div class="metric-label">Kesintiler</div>
+          <div class="metric-value">${esc(money(totalVatWithholding + totalWithholding))}</div>
+          <div class="metric-note">KDV tevkifatı ve stopaj</div>
+        </article>
+        <article class="metric-card">
+          <div class="metric-label">Net Tahsilat</div>
+          <div class="metric-value">${esc(money(totalNet))}</div>
+          <div class="metric-note">Tahsilat planına yansıyan tutar</div>
         </article>
       </section>
 
@@ -3667,6 +4869,22 @@ function renderProgress() {
           <div class="field">
             <label>KDV Oranı (%)</label>
             <input name="vatRate" type="number" min="0" step="0.01" value="20" required />
+          </div>
+          <div class="field">
+            <label>KDV Tevkifatı</label>
+            <div class="inline-fields">
+              <input name="vatWithholdingNumerator" type="number" min="0" step="1" value="4" aria-label="Tevkifat payı" />
+              <span>/</span>
+              <input name="vatWithholdingDenominator" type="number" min="1" step="1" value="10" aria-label="Tevkifat paydası" />
+            </div>
+          </div>
+          <div class="field checkbox-field">
+            <label>Yıllara sari iş</label>
+            <label class="check-row"><input name="isMultiYear" type="checkbox" /> <span>%5 stopaj uygula</span></label>
+          </div>
+          <div class="field">
+            <label>Stopaj Oranı (%)</label>
+            <input name="withholdingRate" type="number" min="0" step="0.01" value="5" />
           </div>
           <div class="field">
             <label>Vade Tarihi</label>
@@ -3709,7 +4927,10 @@ function renderProgress() {
             <div><span class="muted">İlerleme</span><strong>${esc(String(latestProgress.percentage))}%</strong></div>
             <div><span class="muted">Tutar</span><strong>${esc(money(latestProgress.amount))}</strong></div>
             <div><span class="muted">KDV</span><strong>${esc(money(latestProgress.vat))}</strong></div>
-            <div><span class="muted">Toplam</span><strong>${esc(money(latestProgress.total))}</strong></div>
+            <div><span class="muted">KDV Tevkifatı</span><strong>${esc(money(latestProgress.vatWithholdingAmount || 0))}</strong></div>
+            <div><span class="muted">Stopaj</span><strong>${esc(money(latestProgress.withholdingAmount || 0))}</strong></div>
+            <div><span class="muted">Brüt Toplam</span><strong>${esc(money(latestProgress.grossTotal || latestProgress.total))}</strong></div>
+            <div><span class="muted">Net Tahsilat</span><strong>${esc(money(latestProgress.total))}</strong></div>
             <div class="print-full"><span class="muted">Not</span><strong>${esc(latestProgress.note || "-")}</strong></div>
           </div>
           <div class="signature-grid">
@@ -3731,7 +4952,10 @@ function renderProgress() {
                 <th>Cari</th>
                 <th>İlerleme</th>
                 <th>Tutar</th>
-                <th>Toplam</th>
+                <th>KDV</th>
+                <th>KDV Tevkifat</th>
+                <th>Stopaj</th>
+                <th>Net Tahsilat</th>
               </tr>
             </thead>
             <tbody>
@@ -3745,6 +4969,9 @@ function renderProgress() {
                       <td>${esc(bill.customerName)}</td>
                       <td>${esc(String(bill.percentage))}%</td>
                       <td>${esc(money(bill.amount))}</td>
+                      <td>${esc(money(bill.vat))}</td>
+                      <td>${esc(money(bill.vatWithholdingAmount || 0))}</td>
+                      <td>${esc(money(bill.withholdingAmount || 0))}</td>
                       <td>${esc(money(bill.total))}</td>
                     </tr>
                   `,
@@ -4608,7 +5835,7 @@ function renderProjectRow(project) {
 function moduleLabel(module) {
   const map = {
     ledger: "Genel Muhasebe",
-    finance: "Finans",
+    finance: "Kasa",
     sales: "Satış",
     purchasing: "Satınalma",
     warehouse: "Stok",
@@ -4624,22 +5851,22 @@ function accountOptions() {
     .join("");
 }
 
-function partnerOptions(type = "") {
+function partnerOptions(type = "", selectedId = "") {
   const filtered = type ? state.partners.filter((partner) => partner.type === type) : state.partners;
   return filtered
-    .map((partner) => `<option value="${esc(partner.id)}">${esc(partner.name)} (${esc(partner.type)})</option>`)
+    .map((partner) => `<option value="${esc(partner.id)}"${selectedOption(partner.id, selectedId)}>${esc(partner.name)} (${esc(partner.type)})</option>`)
     .join("");
 }
 
-function projectOptions() {
+function projectOptions(selectedId = "") {
   return state.projects
-    .map((project) => `<option value="${esc(project.id)}">${esc(project.code)} - ${esc(project.name)}</option>`)
+    .map((project) => `<option value="${esc(project.id)}"${selectedOption(project.id, selectedId)}>${esc(project.code)} - ${esc(project.name)}</option>`)
     .join("");
 }
 
-function stockOptions() {
+function stockOptions(selectedId = "") {
   return state.stockItems
-    .map((item) => `<option value="${esc(item.id)}">${esc(item.code)} - ${esc(item.name)}</option>`)
+    .map((item) => `<option value="${esc(item.id)}"${selectedOption(item.id, selectedId)}>${esc(item.code)} - ${esc(item.name)}</option>`)
     .join("");
 }
 
