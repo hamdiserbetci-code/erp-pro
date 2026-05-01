@@ -1,0 +1,14 @@
+# dependency caches
+node_modules/
+
+# runtime data on local machine
+server.out.log
+server.err.log
+
+# keep the mount point directory in repo, not generated databases
+/data/*
+!/data/.gitkeep
+
+# common env files
+.env
+.env.*

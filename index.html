@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atlas Insaat ERP</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" defer src="./app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">A</div>
+          <div>
+            <div class="brand-name">Atlas Insaat ERP</div>
+            <div class="brand-subtitle">Muhasebe merkezli saha kontrolu</div>
+          </div>
+        </div>
+
+        <nav class="nav" id="nav"></nav>
+
+        <div class="sidebar-card">
+          <div class="sidebar-card-label">Durum</div>
+          <div class="sidebar-card-title">Genel Muhasebe ile entegre</div>
+          <p>Satış, satınalma, cari, is, evrak ve ödeme planı hareketleri tek fiş motorundan geçer.</p>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">Insaat firmasi ERP</div>
+            <h1>Finans, operasyon ve muhasebe tek akista.</h1>
+            <p>
+              Bu prototip, inşaat firmaları için genel muhasebeyi merkez alır ve tüm operasyonları
+              çift taraflı kayıt mantığıyla birbirine bağlar.
+            </p>
+          </div>
+          <div class="topbar-actions">
+            <button class="ghost-btn" id="seedBtn" type="button">Demo verisini yenile</button>
+            <button class="primary-btn" id="exportBtn" type="button">JSON indir</button>
+            <button class="ghost-btn" id="excelBtn" type="button">Excel</button>
+            <button class="ghost-btn" id="pdfBtn" type="button">PDF</button>
+            <button class="ghost-btn" id="printBtn" type="button">Yazdır</button>
+            <button class="ghost-btn" id="logoutBtn" type="button">Çıkış</button>
+          </div>
+        </header>
+
+        <section class="metrics" id="metrics"></section>
+        <section id="content" class="content"></section>
+      </main>
+    </div>
+    <section id="auth-screen" class="auth-screen hidden"></section>
+  </body>
+</html>
