@@ -1,10 +1,12 @@
 const STORAGE_KEY = "atlas-construction-erp-v1";
 const API_URL = "/api/state";
 const REPORT_FILTER_KEY = "atlas-report-filters-v1";
+const demoPartnerIds = new Set(["cust-ankara", "cust-tek", "sup-cim", "sup-demir"]);
+const demoProjectIds = new Set(["prj-001", "prj-002"]);
+const demoProjectCodes = new Set(["REN-2026-04"]);
+const demoReferences = new Set(["SF-0001", "AF-0001", "HAVALE-001", "EFT-002"]);
 
 const navItems = [
-  { id: "dashboard", label: "Dashboard", hint: "Genel durum" },
-  { id: "ledger", label: "Genel Muhasebe", hint: "Fiş motoru" },
   { id: "finance", label: "Kasa", hint: "Tahsilat / ödeme" },
   { id: "warehouse", label: "Stok", hint: "Depo ve malzeme" },
   { id: "bank", label: "Banka", hint: "Hareket ve hesap" },
@@ -23,7 +25,7 @@ const navItems = [
 ];
 
 const navGroups = [
-  { label: "Yönetim", items: ["dashboard", "reports", "pnl"] },
+  { label: "Yönetim", items: ["reports", "pnl"] },
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
   { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
@@ -51,7 +53,8 @@ const accountCatalog = [
 ];
 
 const baseState = {
-  activeTab: "dashboard",
+  activeTab: "reports",
+  demoCleaned: true,
   company: {
     name: "Atlas Insaat ERP",
     currency: "TRY",
@@ -62,61 +65,18 @@ const baseState = {
       progress: { prefix: "HAK", next: 1, padding: 4 },
     },
   },
-  partners: [
-    { id: "cust-ankara", type: "customer", name: "Anka Konut A.S." },
-    { id: "cust-tek", type: "customer", name: "Tek Yapi Ltd." },
-    { id: "sup-cim", type: "supplier", name: "Cimsa Tedarik" },
-    { id: "sup-demir", type: "supplier", name: "Demirhan Metal" },
-  ],
-  projects: [
-    {
-      id: "prj-001",
-      code: "SNT-2026-01",
-      name: "Sancaktepe 48 Daire Konut Projesi",
-      status: "devam",
-      budgetRevenue: 12400000,
-      budgetCost: 9380000,
-      startDate: todayISO(),
-      endDate: addDays(todayISO(), 210),
-    },
-    {
-      id: "prj-002",
-      code: "YOL-2026-03",
-      name: "Sanayi Yolu Altyapi Isi",
-      status: "plan",
-      budgetRevenue: 6800000,
-      budgetCost: 5150000,
-      startDate: todayISO(),
-      endDate: addDays(todayISO(), 150),
-    },
-  ],
-  documents: [
-    {
-      id: "doc-001",
-      createdAt: todayISO(),
-      title: "SGK Aski Belgesi",
-      type: "resmi",
-      relatedType: "project",
-      relatedId: "prj-001",
-      owner: "Muhasebe",
-      dueDate: addDays(todayISO(), 12),
-      status: "bekliyor",
-      notes: "Kontrol ve dosyalama gerekli.",
-    },
-  ],
+  partners: [],
+  projects: [],
+  documents: [],
   invoices: [],
   purchaseBills: [],
   journalEntries: [],
   paymentPlans: [],
   cashTransactions: [],
-  cashBoxes: [
-    { id: "cash-main", code: "1000-01", name: "Merkez Kasa", accountId: "1000", currency: "TRY", openingBalance: 150000 },
-  ],
+  cashBoxes: [],
   stockItems: [],
   stockMovements: [],
-  bankAccounts: [
-    { id: "bank-1", code: "1020-01", name: "Ana Banka Hesabı", iban: "TR000000000000000000000001", balance: 0 },
-  ],
+  bankAccounts: [],
   bankTransactions: [],
   checks: [],
   deliveryNotes: [],
@@ -132,6 +92,9 @@ const workspaceUi = {
   selectedByTab: {},
   openNavGroups: {},
   editingByTab: {},
+  progressFormOpen: false,
+  progressExpandedById: {},
+  pnlDetailOpen: false,
 };
 
 wireActions();
@@ -146,7 +109,12 @@ async function bootstrap() {
 
   hideAuthScreen();
   state = await loadState();
-  seedIfEmpty();
+  try {
+    seedIfEmpty();
+    syncMissingInvoiceJournals();
+  } catch (error) {
+    console.error("Açılış veri kontrolü tamamlanamadı.", error);
+  }
   users = currentUser?.user?.role === "admin" ? await fetchUsers() : [];
   await persistState();
   render();
@@ -240,14 +208,45 @@ function normalizeState(nextState) {
   nextState.checks ??= [];
   nextState.deliveryNotes ??= [];
   nextState.progressBills ??= [];
-  nextState.activeTab ??= "dashboard";
+  nextState.activeTab ??= "reports";
+  if (nextState.activeTab === "ledger" || nextState.activeTab === "dashboard") nextState.activeTab = "reports";
   nextState.company ??= { name: "Atlas Insaat ERP", currency: "TRY" };
   nextState.company.numbering ??= {};
   nextState.company.numbering.sales ??= { prefix: "SF", next: 1, padding: 4 };
   nextState.company.numbering.purchasing ??= { prefix: "AF", next: 1, padding: 4 };
   nextState.company.numbering.delivery ??= { prefix: "IRS", next: 1, padding: 4 };
   nextState.company.numbering.progress ??= { prefix: "HAK", next: 1, padding: 4 };
+  removeDemoRecords(nextState);
   return nextState;
+}
+
+function removeDemoRecords(nextState) {
+  const demoInvoiceIds = new Set(
+    (nextState.invoices || [])
+      .filter((invoice) => demoPartnerIds.has(invoice.customerId) || demoProjectIds.has(invoice.projectId) || demoReferences.has(invoice.number))
+      .map((invoice) => invoice.id),
+  );
+  const demoBillIds = new Set(
+    (nextState.purchaseBills || [])
+      .filter((bill) => demoPartnerIds.has(bill.supplierId) || demoProjectIds.has(bill.projectId) || demoReferences.has(bill.number))
+      .map((bill) => bill.id),
+  );
+
+  nextState.partners = (nextState.partners || []).filter((partner) => !demoPartnerIds.has(partner.id));
+  nextState.projects = (nextState.projects || []).filter((project) => !demoProjectIds.has(project.id) && !demoProjectCodes.has(project.code));
+  nextState.documents = (nextState.documents || []).filter((document) => !demoProjectIds.has(document.relatedId) && document.id !== "doc-001");
+  nextState.invoices = (nextState.invoices || []).filter((invoice) => !demoInvoiceIds.has(invoice.id));
+  nextState.purchaseBills = (nextState.purchaseBills || []).filter((bill) => !demoBillIds.has(bill.id));
+  nextState.journalEntries = (nextState.journalEntries || []).filter(
+    (entry) => !demoPartnerIds.has(entry.partnerId) && !demoProjectIds.has(entry.projectId) && !demoReferences.has(entry.reference) && entry.source !== "opening_balance",
+  );
+  nextState.paymentPlans = (nextState.paymentPlans || []).filter(
+    (plan) => !demoPartnerIds.has(plan.partnerId) && !demoProjectIds.has(plan.projectId) && !demoInvoiceIds.has(plan.sourceId) && !demoBillIds.has(plan.sourceId),
+  );
+  nextState.cashTransactions = (nextState.cashTransactions || []).filter((tx) => !demoPartnerIds.has(tx.partnerId) && !demoReferences.has(tx.reference));
+  nextState.cashBoxes = (nextState.cashBoxes || []).filter((box) => box.id !== "cash-main");
+  nextState.bankAccounts = (nextState.bankAccounts || []).filter((account) => account.id !== "bank-1");
+  nextState.demoCleaned = true;
 }
 
 async function persistState() {
@@ -397,14 +396,9 @@ function getFilteredReportRows(filters) {
       return entry.date >= filters.from && entry.date <= filters.to;
     })
     .map((entry) => {
-      const totals = entry.lines.reduce(
-        (acc, line) => {
-          acc.debit += Number(line.debit || 0);
-          acc.credit += Number(line.credit || 0);
-          return acc;
-        },
-        { debit: 0, credit: 0 },
-      );
+      const totals = entry.partnerId
+        ? postingLinesTotalByAccounts(entry.lines, ["1200", "3200"])
+        : postingLinesTotal(entry.lines);
 
       return {
         date: entry.date,
@@ -687,6 +681,116 @@ function selectedOption(value, currentValue) {
   return String(value ?? "") === String(currentValue ?? "") ? " selected" : "";
 }
 
+function progressStatusLabel(status) {
+  const labels = {
+    taslak: "Taslak",
+    onay_bekliyor: "Onay Bekliyor",
+    onaylandi: "Onaylandı / Faturalaştı",
+    onay: "Onaylandı",
+    kesildi: "Kesildi",
+  };
+  return labels[status] || status || "Taslak";
+}
+
+function progressByInvoice(invoice) {
+  if (!invoice) return null;
+  return state.progressBills.find((bill) => bill.id === invoice.sourceId || bill.invoiceId === invoice.id || bill.invoiceNumber === invoice.number) || null;
+}
+
+function invoiceSourceLabel(invoice) {
+  if (invoice?.sourceType === "progress_bill") return "Hakediş";
+  return "Satış";
+}
+
+function invoiceDetailSummary(invoice) {
+  const progress = progressByInvoice(invoice);
+  if (!progress) return invoice?.description || "-";
+  return `${progress.number} / ${progressStatusLabel(progress.status)} / Net tahsilat ${money(progress.total)}`;
+}
+
+function sameText(a, b) {
+  return String(a || "").trim().toLocaleLowerCase("tr-TR") === String(b || "").trim().toLocaleLowerCase("tr-TR");
+}
+
+function movementBelongsToPartner(record, partner, idKeys = ["partnerId"], nameKeys = ["partnerName"]) {
+  if (!record || !partner) return false;
+  if (idKeys.some((key) => record[key] && record[key] === partner.id)) return true;
+  return nameKeys.some((key) => record[key] && sameText(record[key], partner.name));
+}
+
+function journalEntryBelongsToPartner(entry, partner) {
+  if (!entry || !partner) return false;
+  if (entry.partnerId && entry.partnerId === partner.id) return true;
+  if (entry.reference) {
+    const linkedSales = state.invoices.find((invoice) => invoice.number === entry.reference);
+    if (linkedSales?.customerId === partner.id) return true;
+    const linkedPurchase = state.purchaseBills.find((bill) => bill.number === entry.reference);
+    if (linkedPurchase?.supplierId === partner.id) return true;
+    const linkedProgress = state.progressBills.find((bill) => bill.number === entry.reference || bill.invoiceNumber === entry.reference);
+    if (linkedProgress?.customerId === partner.id) return true;
+  }
+  return (entry.lines || []).some((line) => {
+    if (line.accountId !== "1200" && line.accountId !== "3200") return false;
+    return sameText(line.note, partner.name);
+  });
+}
+
+function partnerMovements(partnerOrId) {
+  const partner = typeof partnerOrId === "string" ? partnerById(partnerOrId) : partnerOrId;
+  if (!partner) return [];
+  const rows = [];
+  for (const invoice of state.invoices.filter((item) => movementBelongsToPartner(item, partner, ["customerId", "partnerId"], ["customerName", "partnerName"]))) {
+    const linkedPartner = partnerById(invoice.customerId);
+    rows.push({
+      id: `invoice-${invoice.id}`,
+      date: invoice.date,
+      type: invoice.sourceType === "progress_bill" ? "Hakediş Faturası" : "Satış Faturası",
+      description: invoice.description || invoice.number,
+      reference: invoice.number,
+      debit: invoice.total || 0,
+      credit: 0,
+      detail: `${invoiceDetailSummary(invoice)} / Cari: ${linkedPartner?.name || invoice.customerName || partner.name}`,
+    });
+  }
+  for (const bill of state.purchaseBills.filter((item) => movementBelongsToPartner(item, partner, ["supplierId", "partnerId"], ["supplierName", "partnerName"]))) {
+    rows.push({
+      id: `purchase-${bill.id}`,
+      date: bill.date,
+      type: "Alış Faturası",
+      description: bill.description || bill.number,
+      reference: bill.number,
+      debit: 0,
+      credit: bill.total || 0,
+      detail: "Tedarikçi borcu",
+    });
+  }
+  for (const tx of state.cashTransactions.filter((item) => movementBelongsToPartner(item, partner))) {
+    rows.push({
+      id: `cash-${tx.id}`,
+      date: tx.date,
+      type: tx.direction === "collection" ? "Tahsilat" : "Ödeme",
+      description: tx.note || tx.cashBoxName || "Kasa hareketi",
+      reference: tx.reference || "-",
+      debit: tx.direction === "payment" ? tx.amount || 0 : 0,
+      credit: tx.direction === "collection" ? tx.amount || 0 : 0,
+      detail: tx.cashBoxName || tx.cashAccount || "-",
+    });
+  }
+  for (const plan of state.paymentPlans.filter((item) => movementBelongsToPartner(item, partner))) {
+    rows.push({
+      id: `plan-${plan.id}`,
+      date: plan.date,
+      type: plan.direction === "receivable" ? "Alacak Planı" : "Borç Planı",
+      description: plan.title,
+      reference: plan.sourceType || "-",
+      debit: plan.direction === "receivable" ? plan.amount || 0 : 0,
+      credit: plan.direction === "payable" ? plan.amount || 0 : 0,
+      detail: `Açık: ${money(planOpenAmount(plan))}`,
+    });
+  }
+  return rows.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+}
+
 function findById(collection, id) {
   return (collection || []).find((item) => item.id === id) || null;
 }
@@ -765,32 +869,133 @@ function postingLinesTotal(lines) {
   );
 }
 
+function postingLinesTotalByAccounts(lines, accountIds) {
+  const targetAccounts = new Set(accountIds || []);
+  return (lines || []).reduce(
+    (totals, line) => {
+      if (!targetAccounts.has(line.accountId)) return totals;
+      totals.debit += line.debit || 0;
+      totals.credit += line.credit || 0;
+      return totals;
+    },
+    { debit: 0, credit: 0 },
+  );
+}
+
 function createJournalEntry({ date, source, module, description, lines, partnerId = null, projectId = null, reference = "" }) {
-  const totals = postingLinesTotal(lines);
-  const delta = Math.abs(totals.debit - totals.credit);
-  if (delta > 0.01) {
-    throw new Error("Fiş dengeli değil. Borç ve alacak toplamı eşit olmalı.");
+  const normalizedLines = (lines || [])
+    .map((line) => ({
+      accountId: line.accountId,
+      debit: round2(num(line.debit || 0)),
+      credit: round2(num(line.credit || 0)),
+      note: line.note || "",
+    }))
+    .filter((line) => line.accountId && (line.debit > 0 || line.credit > 0));
+
+  if (!normalizedLines.length) return null;
+
+  const debit = round2(normalizedLines.reduce((sum, line) => sum + line.debit, 0));
+  const credit = round2(normalizedLines.reduce((sum, line) => sum + line.credit, 0));
+  if (Math.abs(debit - credit) > 0.01) {
+    console.warn("Dengesiz muhasebe fişi atlandı.", { source, reference, debit, credit });
+    return null;
   }
 
   const entry = {
-    id: uid("je"),
-    date,
-    source,
-    module,
-    description,
-    partnerId,
-    projectId,
-    reference,
-    lines: lines.map((line) => ({
-      accountId: line.accountId,
-      debit: Number(line.debit || 0),
-      credit: Number(line.credit || 0),
-      note: line.note || "",
-    })),
+    id: uid("jnl"),
+    date: date || todayISO(),
+    source: source || "manual",
+    module: module || "ledger",
+    description: description || "",
+    partnerId: partnerId || "",
+    projectId: projectId || "",
+    reference: reference || "",
+    lines: normalizedLines,
   };
 
-  state.journalEntries.unshift(entry);
+  const existingIndex =
+    entry.reference && entry.source
+      ? state.journalEntries.findIndex((item) => item.source === entry.source && item.reference === entry.reference)
+      : -1;
+
+  if (existingIndex >= 0) {
+    entry.id = state.journalEntries[existingIndex].id;
+    state.journalEntries[existingIndex] = entry;
+  } else {
+    state.journalEntries.unshift(entry);
+  }
+
   return entry;
+}
+
+function hasJournalEntry(source, reference) {
+  return Boolean(source && reference && state.journalEntries.some((entry) => entry.source === source && entry.reference === reference));
+}
+
+function syncSalesInvoiceJournal(invoice) {
+  if (!invoice?.number) return null;
+  const customer = partnerById(invoice.customerId);
+  const net = round2(num(invoice.net));
+  const vat = round2(num(invoice.vat));
+  const total = round2(num(invoice.total || net + vat));
+  const deduction = round2(num(invoice.vatWithholdingAmount || 0) + num(invoice.withholdingAmount || 0));
+
+  return createJournalEntry({
+    date: invoice.date || todayISO(),
+    source: invoice.sourceType === "progress_bill" ? "progress_bill" : "sales_invoice",
+    module: "sales",
+    description: invoice.description || `Satış faturası ${invoice.number}`,
+    partnerId: invoice.customerId || "",
+    projectId: invoice.projectId || "",
+    reference: invoice.number,
+    lines: [
+      { accountId: "1200", debit: total, note: customer?.name || invoice.customerName || "" },
+      ...(deduction > 0 ? [{ accountId: "1930", debit: deduction, note: "KDV tevkifat / stopaj kesintisi" }] : []),
+      { accountId: "6000", credit: net, note: invoice.sourceType === "progress_bill" ? "Hakediş geliri" : "Net satış" },
+      { accountId: "3910", credit: vat, note: "KDV" },
+    ],
+  });
+}
+
+function syncPurchaseBillJournal(bill) {
+  if (!bill?.number) return null;
+  const supplier = partnerById(bill.supplierId);
+  const net = round2(num(bill.net));
+  const vat = round2(num(bill.vat));
+  const total = round2(num(bill.total || net + vat));
+
+  return createJournalEntry({
+    date: bill.date || todayISO(),
+    source: "purchase_bill",
+    module: "purchasing",
+    description: bill.description || `Satınalma faturası ${bill.number}`,
+    partnerId: bill.supplierId || "",
+    projectId: bill.projectId || "",
+    reference: bill.number,
+    lines: [
+      { accountId: bill.expenseAccount || "6210", debit: net, note: bill.description || supplier?.name || "" },
+      { accountId: "1910", debit: vat, note: "İndirilecek KDV" },
+      { accountId: "3200", credit: total, note: supplier?.name || bill.supplierName || "" },
+    ],
+  });
+}
+
+function syncMissingInvoiceJournals() {
+  let changed = false;
+  for (const invoice of state.invoices || []) {
+    const source = invoice.sourceType === "progress_bill" ? "progress_bill" : "sales_invoice";
+    if (invoice.number && !hasJournalEntry(source, invoice.number)) {
+      const entry = syncSalesInvoiceJournal(invoice);
+      if (entry) changed = true;
+    }
+  }
+  for (const bill of state.purchaseBills || []) {
+    if (bill.number && !hasJournalEntry("purchase_bill", bill.number)) {
+      const entry = syncPurchaseBillJournal(bill);
+      if (entry) changed = true;
+    }
+  }
+  return changed;
 }
 
 function allocatePlans({ partnerId, direction, amount, date, reference, note }) {
@@ -831,10 +1036,11 @@ function postSalesInvoice(payload) {
   if (payload.id) {
     const invoice = findById(state.invoices, payload.id);
     if (!invoice) throw new Error("Fatura bulunamadı.");
-    upsertById(state.invoices, {
+    const updatedInvoice = upsertById(state.invoices, {
       ...invoice,
       date: payload.date,
       customerId: customer.id,
+      customerName: customer.name,
       projectId: project?.id || "",
       description: payload.description,
       net,
@@ -843,13 +1049,15 @@ function postSalesInvoice(payload) {
       total,
       dueDate: payload.dueDate,
     });
-    return invoice;
+    syncSalesInvoiceJournal(updatedInvoice);
+    return updatedInvoice;
   }
   const invoice = {
     id: uid("inv"),
     date: payload.date,
     number: payload.number || nextSeriesNumber("sales"),
     customerId: customer.id,
+    customerName: customer.name,
     projectId: project?.id || "",
     description: payload.description,
     net,
@@ -879,8 +1087,10 @@ function postSalesInvoice(payload) {
     notes: payload.description,
   });
 
+  syncSalesInvoiceJournal(invoice);
+  return invoice;
   createJournalEntry({
-    date: payload.date,
+    date: invoice.date,
     source: "sales_invoice",
     module: "sales",
     description: payload.description || `Satış faturası ${invoice.number}`,
@@ -910,10 +1120,11 @@ function postPurchaseBill(payload) {
   if (payload.id) {
     const bill = findById(state.purchaseBills, payload.id);
     if (!bill) throw new Error("Fatura bulunamadı.");
-    upsertById(state.purchaseBills, {
+    const updatedBill = upsertById(state.purchaseBills, {
       ...bill,
       date: payload.date,
       supplierId: supplier.id,
+      supplierName: supplier.name,
       projectId: project?.id || "",
       description: payload.description,
       expenseAccount,
@@ -923,7 +1134,8 @@ function postPurchaseBill(payload) {
       total,
       dueDate: payload.dueDate,
     });
-    return bill;
+    syncPurchaseBillJournal(updatedBill);
+    return updatedBill;
   }
 
   const bill = {
@@ -931,6 +1143,7 @@ function postPurchaseBill(payload) {
     date: payload.date,
     number: payload.number || nextSeriesNumber("purchasing"),
     supplierId: supplier.id,
+    supplierName: supplier.name,
     projectId: project?.id || "",
     description: payload.description,
     expenseAccount,
@@ -960,6 +1173,9 @@ function postPurchaseBill(payload) {
     status: "open",
     notes: payload.description,
   });
+
+  syncPurchaseBillJournal(bill);
+  return bill;
 
   const expenseLine = {
     accountId: expenseAccount,
@@ -1415,46 +1631,71 @@ function addProgressBill(payload) {
     grossTotal,
     total,
     status: payload.status || "taslak",
+    dueDate: payload.dueDate || payload.date,
+    approvedAt: "",
+    invoiceId: "",
+    invoiceNumber: "",
     note: payload.note || "",
   };
 
   state.progressBills.unshift(bill);
+}
+
+function approveProgressBill(id) {
+  const bill = findById(state.progressBills, id);
+  if (!bill) throw new Error("Hakediş kaydı bulunamadı.");
+  if (bill.invoiceId) throw new Error("Bu hakediş zaten faturaya çevrilmiş.");
+  const project = projectById(bill.projectId);
+  const customer = partnerById(bill.customerId);
+  if (!project) throw new Error("Hakedişin bağlı projesi bulunamadı.");
+  if (!customer) throw new Error("Hakedişin bağlı carisi bulunamadı.");
+
+  const invoice = {
+    id: uid("inv"),
+    date: todayISO(),
+    number: nextSeriesNumber("sales"),
+    customerId: customer.id,
+    customerName: customer.name,
+    projectId: project.id,
+    description: `Hakediş faturası ${bill.number}`,
+    net: bill.amount,
+    vatRate: bill.vatRate,
+    vat: bill.vat,
+    total: bill.total,
+    grossTotal: bill.grossTotal || round2(bill.amount + bill.vat),
+    vatWithholdingAmount: bill.vatWithholdingAmount || 0,
+    withholdingAmount: bill.withholdingAmount || 0,
+    dueDate: bill.dueDate || addDays(todayISO(), 30),
+    status: "open",
+    sourceType: "progress_bill",
+    sourceId: bill.id,
+  };
+
+  state.invoices.unshift(invoice);
 
   createJournalEntry({
-    date: payload.date,
+    date: invoice.date,
     source: "progress_bill",
     module: "sales",
-    description: payload.note || `Hakediş - ${project.name}`,
+    description: bill.note || `Hakediş - ${project.name}`,
     partnerId: customer.id,
     projectId: project.id,
-    reference: bill.number,
+    reference: invoice.number,
     lines: [
-      { accountId: "1200", debit: total, note: customer.name },
-      ...(vatWithholdingAmount || withholdingAmount
-        ? [{ accountId: "1930", debit: round2(vatWithholdingAmount + withholdingAmount), note: "KDV tevkifat / stopaj kesintisi" }]
+      { accountId: "1200", debit: bill.total, note: customer.name },
+      ...((bill.vatWithholdingAmount || 0) || (bill.withholdingAmount || 0)
+        ? [{ accountId: "1930", debit: round2((bill.vatWithholdingAmount || 0) + (bill.withholdingAmount || 0)), note: "KDV tevkifat / stopaj kesintisi" }]
         : []),
-      { accountId: "6000", credit: amount, note: "Hakediş geliri" },
-      { accountId: "3910", credit: vat, note: "KDV" },
+      { accountId: "6000", credit: bill.amount, note: "Hakediş geliri" },
+      { accountId: "3910", credit: bill.vat, note: "KDV" },
     ],
   });
 
-  state.paymentPlans.unshift({
-    id: uid("plan"),
-    title: `${bill.number} tahsilat planı`,
-    direction: "receivable",
-    partnerId: customer.id,
-    partnerName: customer.name,
-    projectId: project.id,
-    sourceType: "progress_bill",
-    sourceId: bill.id,
-    date: payload.date,
-    dueDate: payload.dueDate || payload.date,
-    amount: total,
-    paidAmount: 0,
-    allocations: [],
-    status: "open",
-    notes: payload.note || "",
-  });
+  bill.status = "onaylandi";
+  bill.approvedAt = todayISO();
+  bill.invoiceId = invoice.id;
+  bill.invoiceNumber = invoice.number;
+  return invoice;
 }
 
 function hydrateSeedCollections() {
@@ -1475,7 +1716,22 @@ function hydrateSeedCollections() {
 }
 
 function seedIfEmpty() {
+  if (state.demoCleaned) return;
   if (state.journalEntries.length > 0) return;
+  const hasUserTransactions = [
+    state.invoices,
+    state.purchaseBills,
+    state.paymentPlans,
+    state.cashTransactions,
+    state.stockMovements,
+    state.bankTransactions,
+    state.progressBills,
+  ].some((collection) => Array.isArray(collection) && collection.length > 0);
+
+  if (hasUserTransactions) {
+    hydrateSeedCollections();
+    return;
+  }
 
   hydrateSeedCollections();
 
@@ -1495,6 +1751,7 @@ function seedIfEmpty() {
     state.bankAccounts[0].balance = round2(state.bankAccounts[0].balance + 500000);
   }
 
+  try {
   postSalesInvoice({
     date: todayISO(),
     customerId: "cust-ankara",
@@ -1569,6 +1826,9 @@ function seedIfEmpty() {
     amount: 62000,
     notes: "Demir sevkiyatı için ilk taksit",
   });
+  } catch (error) {
+    console.warn("Demo veri oluşturma atlandı.", error);
+  }
 
   void saveState();
 }
@@ -1580,27 +1840,6 @@ function round2(value) {
 function wireActions() {
   if (appActionsWired) return;
   appActionsWired = true;
-
-  document.getElementById("seedBtn").addEventListener("click", async () => {
-    state = clone(baseState);
-    localStorage.removeItem(STORAGE_KEY);
-    seedIfEmpty();
-    await persistState();
-    render();
-  });
-
-  document.getElementById("exportBtn").addEventListener("click", exportState);
-  document.getElementById("pdfBtn").addEventListener("click", exportPdf);
-  document.getElementById("guideBtn").addEventListener("click", () => {
-    window.location.assign("/kullanim-rehberi.html");
-  });
-  document.getElementById("printBtn").addEventListener("click", () => window.print());
-  document.getElementById("logoutBtn").addEventListener("click", async () => {
-    await logout();
-    currentUser = null;
-    users = [];
-    showAuthScreen();
-  });
 
   document.getElementById("nav").addEventListener("click", async (event) => {
     const groupToggle = event.target.closest("[data-nav-group]");
@@ -1647,7 +1886,6 @@ function wireActions() {
       if (action === "purchase") postPurchaseBill(data);
       if (action === "payment") postPayment(data);
       if (action === "cash-box") addCashBox(data);
-      if (action === "journal") postManualJournal(data);
       if (action === "project") addProject(data);
       if (action === "partner") addPartner(data);
       if (action === "document") addDocument(data);
@@ -1690,6 +1928,7 @@ function wireActions() {
         setSeriesConfig("progress", { prefix: data.progressPrefix, next: data.progressNext });
       }
       const wasEdit = Boolean(data.id);
+      if (action === "progress-bill") workspaceUi.progressFormOpen = false;
       if (wasEdit) clearEdit();
       await persistState();
       render();
@@ -1718,11 +1957,57 @@ function wireActions() {
   });
 
   document.addEventListener("click", async (event) => {
+    const systemButton = event.target.closest("[data-system-action]");
+    if (systemButton) {
+      const action = systemButton.dataset.systemAction;
+      if (action === "seed") {
+        state = clone(baseState);
+        localStorage.removeItem(STORAGE_KEY);
+        seedIfEmpty();
+        await persistState();
+        render();
+        return;
+      }
+      if (action === "export") {
+        exportState();
+        return;
+      }
+      if (action === "excel") {
+        exportExcel();
+        return;
+      }
+      if (action === "pdf") {
+        exportPdf();
+        return;
+      }
+      if (action === "guide") {
+        window.location.assign("/kullanim-rehberi.html");
+        return;
+      }
+      if (action === "print") {
+        window.print();
+        return;
+      }
+      if (action === "logout") {
+        await logout();
+        currentUser = null;
+        users = [];
+        showAuthScreen();
+        return;
+      }
+    }
+
     const workspaceButton = event.target.closest("[data-workspace-action]");
     if (workspaceButton) {
       const action = workspaceButton.dataset.workspaceAction;
+      if (action === "reports") {
+        workspaceUi.viewByTab[state.activeTab] = "reports";
+        clearEdit();
+        render();
+        return;
+      }
       showWorkspaceDrawer(action);
-      if (action === "list") {
+      if (action === "crud") {
         const listTarget = document.querySelector("#content .table-card, #content .table-wrap");
         if (listTarget) listTarget.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
@@ -1734,7 +2019,7 @@ function wireActions() {
     const drawerGo = event.target.closest("[data-drawer-go]");
     if (drawerGo) {
       const action = drawerGo.dataset.drawerGo;
-      if (action === "list") {
+      if (action === "crud") {
         const listTarget = document.querySelector("#content .table-card, #content .table-wrap");
         if (listTarget) listTarget.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
@@ -1759,12 +2044,40 @@ function wireActions() {
       return;
     }
 
+    const pnlToggle = event.target.closest("[data-pnl-detail]");
+    if (pnlToggle) {
+      workspaceUi.pnlDetailOpen = workspaceUi.pnlDetailOpen === pnlToggle.dataset.pnlDetail ? "" : pnlToggle.dataset.pnlDetail;
+      render();
+      return;
+    }
+
+    const progressFormToggle = event.target.closest("[data-progress-toggle-form]");
+    if (progressFormToggle) {
+      workspaceUi.progressFormOpen = !workspaceUi.progressFormOpen;
+      render();
+      return;
+    }
+
+    const progressRowToggle = event.target.closest("[data-progress-toggle-row]");
+    if (progressRowToggle) {
+      const id = progressRowToggle.dataset.progressToggleRow;
+      workspaceUi.progressExpandedById[id] = !workspaceUi.progressExpandedById[id];
+      render();
+      return;
+    }
+
     const cardSelect = event.target.closest("[data-card-select]");
     if (cardSelect) {
       workspaceUi.selectedByTab[state.activeTab] = cardSelect.dataset.cardSelect;
       workspaceUi.viewByTab[state.activeTab] = cardSelect.dataset.nextView || "movements";
       clearEdit();
       render();
+      return;
+    }
+
+    const cardExport = event.target.closest("[data-card-export]");
+    if (cardExport) {
+      exportSelectedCardReport(cardExport.dataset.cardExport);
       return;
     }
 
@@ -1818,6 +2131,28 @@ function wireActions() {
       return;
     }
 
+    const cardRow = event.target.closest("[data-card-row]");
+    if (cardRow) {
+      workspaceUi.selectedByTab[state.activeTab] = cardRow.dataset.cardRow;
+      workspaceUi.viewByTab[state.activeTab] = cardRow.dataset.nextView || "movements";
+      clearEdit();
+      render();
+      return;
+    }
+
+    const progressApprove = event.target.closest("[data-progress-approve]");
+    if (progressApprove) {
+      try {
+        const invoice = approveProgressBill(progressApprove.dataset.progressApprove);
+        await persistState();
+        render();
+        flash(`Hakediş onaylandı ve ${invoice.number} numaralı satış faturasına çevrildi.`);
+      } catch (error) {
+        flash(error.message || "Hakediş onaylanamadı.", true);
+      }
+      return;
+    }
+
     const clearFiltersButton = event.target.closest("#clearReportFilters");
     if (clearFiltersButton) {
       clearReportFilters();
@@ -1844,6 +2179,32 @@ function wireActions() {
     if (event.key === "Escape") {
       hideWorkspaceDrawer();
     }
+    if ((event.key === "Enter" || event.key === " ") && event.target?.matches?.("[data-card-row]")) {
+      event.preventDefault();
+      workspaceUi.selectedByTab[state.activeTab] = event.target.dataset.cardRow;
+      workspaceUi.viewByTab[state.activeTab] = "movements";
+      clearEdit();
+      render();
+    }
+  });
+
+  document.addEventListener("dblclick", (event) => {
+    const cardRow = event.target.closest("[data-card-row]");
+    if (!cardRow) return;
+    workspaceUi.selectedByTab[state.activeTab] = cardRow.dataset.cardRow;
+    workspaceUi.viewByTab[state.activeTab] = "reports";
+    clearEdit();
+    render();
+  });
+
+  document.addEventListener("contextmenu", (event) => {
+    const cardRow = event.target.closest("[data-card-row]");
+    if (!cardRow) return;
+    event.preventDefault();
+    workspaceUi.selectedByTab[state.activeTab] = cardRow.dataset.cardRow;
+    workspaceUi.viewByTab[state.activeTab] = "reports";
+    clearEdit();
+    render();
   });
 }
 
@@ -1859,7 +2220,7 @@ function showAuthScreen() {
           <div class="brand-mark">A</div>
           <div>
             <div class="brand-name">Atlas Insaat ERP</div>
-            <div class="brand-subtitle">Genel muhasebe merkezli giriş</div>
+              <div class="brand-subtitle">Operasyon ve finans odaklı giriş</div>
           </div>
         </div>
         <h2>Oturum aç</h2>
@@ -1963,36 +2324,23 @@ function buildExcelExport() {
         ]),
       };
     }
-    case "ledger":
-      return {
-        filename: `${state.company.name.replaceAll(" ", "_").toLowerCase()}-muhasebe-${stamp}.csv`,
-        headers: ["Tarih", "Açıklama", "Referans", "Modül", "Cari", "Proje", "Borç", "Alacak"],
-        rows: state.journalEntries.map((entry) => {
-          const totals = postingLinesTotal(entry.lines);
-          return [
-            datePretty(entry.date),
-            entry.description,
-            entry.reference || "-",
-            moduleLabel(entry.module),
-            entry.partnerId ? partnerById(entry.partnerId)?.name || "-" : "-",
-            entry.projectId ? projectById(entry.projectId)?.name || "-" : "-",
-            totals.debit,
-            totals.credit,
-          ];
-        }),
-      };
     case "sales":
       return {
         filename: `${state.company.name.replaceAll(" ", "_").toLowerCase()}-satis-${stamp}.csv`,
-        headers: ["Tarih", "Numara", "Müşteri", "Proje", "Açıklama", "Net", "KDV", "Toplam", "Vade", "Durum"],
+        headers: ["Tarih", "Numara", "Kaynak", "Müşteri", "Proje", "Açıklama", "Hakediş", "KDV Tevkifat", "Stopaj", "Net", "KDV", "Brüt Toplam", "Net Tahsilat", "Vade", "Durum"],
         rows: state.invoices.map((invoice) => [
           datePretty(invoice.date),
           invoice.number,
+          invoiceSourceLabel(invoice),
           partnerById(invoice.customerId)?.name || "-",
           projectById(invoice.projectId)?.name || "-",
           invoice.description || "-",
+          progressByInvoice(invoice)?.number || "-",
+          invoice.vatWithholdingAmount || 0,
+          invoice.withholdingAmount || 0,
           invoice.net,
           invoice.vat,
+          invoice.grossTotal || round2((invoice.net || 0) + (invoice.vat || 0)),
           invoice.total,
           datePretty(invoice.dueDate),
           invoice.status,
@@ -2069,12 +2417,14 @@ function buildExcelExport() {
     case "progress":
       return {
         filename: `${state.company.name.replaceAll(" ", "_").toLowerCase()}-hakediş-${stamp}.csv`,
-        headers: ["Tarih", "Numara", "Proje", "Cari", "Yüzde", "Tutar", "KDV", "KDV Tevkifat", "Stopaj", "Brüt Toplam", "Net Tahsilat", "Durum", "Not"],
+        headers: ["Tarih", "Numara", "Proje", "Cari", "Durum", "Satış Faturası", "Yüzde", "Tutar", "KDV", "KDV Tevkifat", "Stopaj", "Brüt Toplam", "Net Tahsilat", "Not"],
         rows: state.progressBills.map((bill) => [
           datePretty(bill.date),
           bill.number,
           bill.projectName || "-",
           bill.customerName || "-",
+          progressStatusLabel(bill.status),
+          bill.invoiceNumber || "-",
           bill.percentage,
           bill.amount,
           bill.vat,
@@ -2082,7 +2432,6 @@ function buildExcelExport() {
           bill.withholdingAmount || 0,
           bill.grossTotal || bill.total,
           bill.total,
-          bill.status,
           bill.note || "-",
         ]),
       };
@@ -2170,8 +2519,136 @@ function buildExcelExport() {
   }
 }
 
-function exportExcel() {
-  const exportData = buildExcelExport();
+function selectedEnterpriseCardContext() {
+  const config = enterpriseModuleConfig(state.activeTab);
+  if (!config) return null;
+  const cards = config.cards();
+  const selectedId = workspaceUi.selectedByTab[state.activeTab] || cards[0]?.id || "";
+  const selected = cards.find((card) => card.id === selectedId) || null;
+  if (!selected) return null;
+  return { config, selected, movements: config.movements(selected) || [], report: config.report(selected) || [] };
+}
+
+function safeFilePart(value) {
+  return String(value || "rapor")
+    .toLocaleLowerCase("tr-TR")
+    .replaceAll("ı", "i")
+    .replaceAll("ğ", "g")
+    .replaceAll("ü", "u")
+    .replaceAll("ş", "s")
+    .replaceAll("ö", "o")
+    .replaceAll("ç", "c")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80) || "rapor";
+}
+
+function buildSelectedCardExcelExport() {
+  const context = selectedEnterpriseCardContext();
+  if (!context) return null;
+  const { config, selected, movements, report } = context;
+  const stamp = todayISO().replaceAll("-", "");
+  const movementHeaders = config.movementColumns.map((column) => column.label);
+  const cardRows = config.cardColumns.map((column) => [column.label, column.value(selected)]);
+  const reportRows = report.map((item) => [item.label, item.value, item.note || ""]);
+  const movementRows = movements.map((movement) => config.movementColumns.map((column) => column.value(movement)));
+
+  return {
+    filename: `${safeFilePart(state.company.name)}-${safeFilePart(config.title)}-${safeFilePart(selected.title)}-${stamp}.csv`,
+    headers: ["Bölüm", "Alan 1", "Alan 2", "Alan 3", ...movementHeaders],
+    rows: [
+      ["Kart", selected.title, selected.subtitle || "", ""],
+      ...cardRows.map((row) => ["Kart Bilgisi", row[0], row[1], ""]),
+      ...reportRows.map((row) => ["Rapor Özeti", row[0], row[1], row[2]]),
+      ["Hareketler", ...movementHeaders],
+      ...movementRows.map((row) => ["Hareket", ...row]),
+    ],
+  };
+}
+
+function renderSelectedCardReportHtml(context) {
+  const { config, selected, movements, report } = context;
+  return `
+    <section class="report-card report-panel selected-card-report">
+      <div class="report-section-title">
+        <div class="report-section-icon">R</div>
+        <div>
+          <div class="section-label">${esc(config.title)} raporu</div>
+          <h2 class="section-title">${esc(selected.title)}</h2>
+          <p class="section-subtitle">${esc(selected.subtitle || "Kart, hareket ve raporlama özeti")}</p>
+        </div>
+        <div class="report-section-line"></div>
+      </div>
+      <div class="report-summary-grid">
+        ${report
+          .map(
+            (item) => `
+              <article>
+                <span>${esc(item.label)}</span>
+                <strong>${esc(item.value)}</strong>
+                <small>${esc(item.note || "")}</small>
+              </article>
+            `,
+          )
+          .join("")}
+      </div>
+      <div class="table-wrap report-table-wrap">
+        <table>
+          <thead>
+            <tr><th>Kart Alanı</th><th>Değer</th></tr>
+          </thead>
+          <tbody>
+            ${config.cardColumns.map((column) => `<tr><td>${esc(column.label)}</td><td>${esc(column.value(selected))}</td></tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap report-table-wrap">
+        <table>
+          <thead>
+            <tr>${config.movementColumns.map((column) => `<th>${esc(column.label)}</th>`).join("")}</tr>
+          </thead>
+          <tbody>
+            ${movements.length
+              ? movements
+                  .map((movement) => `<tr>${config.movementColumns.map((column) => `<td>${esc(column.value(movement))}</td>`).join("")}</tr>`)
+                  .join("")
+              : `<tr><td colspan="${config.movementColumns.length}" class="muted">Seçili karta ait hareket bulunamadı.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function buildSelectedCardPrintable() {
+  const context = selectedEnterpriseCardContext();
+  if (!context) return null;
+  return {
+    title: `${context.config.title} - ${context.selected.title}`,
+    html: renderSelectedCardReportHtml(context),
+  };
+}
+
+function exportSelectedCardReport(format) {
+  const context = selectedEnterpriseCardContext();
+  if (!context) {
+    flash("Rapor almak için önce bir kart seçin.", true);
+    return;
+  }
+  workspaceUi.viewByTab[state.activeTab] = "reports";
+  if (format === "pdf") {
+    exportPdf(true);
+  } else {
+    exportExcel(true);
+  }
+}
+
+function exportExcel(cardOnly = false) {
+  const exportData = cardOnly ? buildSelectedCardExcelExport() : buildSelectedCardExcelExport() || buildExcelExport();
+  if (!exportData) {
+    flash("Excel çıktısı için önce bir kart seçin.", true);
+    return;
+  }
   const csv = [
     exportData.headers.map(csvEscape).join(";"),
     ...exportData.rows.map((row) => row.map(csvEscape).join(";")),
@@ -2180,8 +2657,12 @@ function exportExcel() {
   flash("Excel uyumlu CSV indirildi.");
 }
 
-function exportPdf() {
-  const printable = getPrintableSectionForExport();
+function exportPdf(cardOnly = false) {
+  const printable = cardOnly ? buildSelectedCardPrintable() : buildSelectedCardPrintable() || getPrintableSectionForExport();
+  if (!printable && cardOnly) {
+    flash("PDF çıktısı için önce bir kart seçin.", true);
+    return;
+  }
   const title = printable?.title || "Atlas Insaat ERP";
   const body = printable?.html || renderWholePageHtmlForExport();
   const popup = window.open("", "_blank", "width=1200,height=900");
@@ -2255,7 +2736,7 @@ function exportPdf() {
           <div class="pdf-header">
             <div>
               <h1>${esc(title)}</h1>
-              <p>Atlas Insaat ERP - muhasebe merkezli belge çıktısı</p>
+              <p>Atlas Insaat ERP - operasyon merkezli belge çıktısı</p>
             </div>
             <div class="pdf-meta">
               <div>${esc(datePretty(todayISO()))}</div>
@@ -2305,7 +2786,7 @@ function render() {
 
 function renderNav() {
   const nav = document.getElementById("nav");
-  const visibleItems = navItems.filter((item) => item.id !== "users" || currentUser?.user?.role === "admin");
+  const visibleItems = navItems;
   const byId = new Map(visibleItems.map((item) => [item.id, item]));
   nav.innerHTML = navGroups
     .map((group, index) => {
@@ -2349,7 +2830,7 @@ function renderTopbarUser() {
   if (!userBadge) {
     userBadge = document.createElement("div");
     userBadge.className = "user-badge";
-    topbar.insertBefore(userBadge, topbar.querySelector(".topbar-actions"));
+    topbar.appendChild(userBadge);
   }
 
   userBadge.innerHTML = currentUser?.user
@@ -2359,25 +2840,23 @@ function renderTopbarUser() {
 
 function workspaceMeta(tab) {
   const map = {
-    dashboard: { title: "Yönetim Merkezi", subtitle: "Genel durum, açık riskler ve proje akışı tek ekranda.", cardLabel: "Kart Aç", entryLabel: "Fiş Girişi" },
-    ledger: { title: "Genel Muhasebe Çalışma Alanı", subtitle: "Fiş motoru, muhasebe kayıtları ve manuel işlemler.", cardLabel: "Kart Aç", entryLabel: "Fiş Girişi" },
-    finance: { title: "Kasa Çalışma Alanı", subtitle: "Nakit tahsilat, ödeme ve kasa hareketleri.", cardLabel: "Cari Kart", entryLabel: "Kasa Fişi" },
-    warehouse: { title: "Stok Çalışma Alanı", subtitle: "Malzeme kartları ve depo hareketleri.", cardLabel: "Stok Kartı", entryLabel: "Stok Fişi" },
-    bank: { title: "Banka Çalışma Alanı", subtitle: "Hesaplar ve banka hareketleri.", cardLabel: "Hesap Kartı", entryLabel: "Banka Fişi" },
-    checks: { title: "Çek / Senet Çalışma Alanı", subtitle: "Portföy kartları ve vadeli takip.", cardLabel: "Portföy Kartı", entryLabel: "Çek / Senet Fişi" },
-    sales: { title: "Satış Çalışma Alanı", subtitle: "Müşteri kartı, satış faturası ve tahsilat akışı.", cardLabel: "Müşteri Kartı", entryLabel: "Satış Fişi" },
-    purchasing: { title: "Satınalma Çalışma Alanı", subtitle: "Tedarikçi kartı, fatura girişi ve ödeme planı.", cardLabel: "Tedarikçi Kartı", entryLabel: "Satınalma Fişi" },
-    partners: { title: "Cari Hesap Çalışma Alanı", subtitle: "Müşteri ve tedarikçi kartları ile açık bakiyeler.", cardLabel: "Cari Kart", entryLabel: "Cari Hareket" },
-    projects: { title: "İş Takibi Çalışma Alanı", subtitle: "Proje kartları ve şantiye akışı.", cardLabel: "Proje Kartı", entryLabel: "İş Fişi" },
-    documents: { title: "Evrak Çalışma Alanı", subtitle: "Dosya kartları ve takip kayıtları.", cardLabel: "Evrak Kartı", entryLabel: "Evrak Girişi" },
-    delivery: { title: "İrsaliye Çalışma Alanı", subtitle: "Sevkiyat kartları ve irsaliye girişi.", cardLabel: "Sevkiyat Kartı", entryLabel: "İrsaliye Fişi" },
-    progress: { title: "Hakediş Çalışma Alanı", subtitle: "Hakediş kartları ve tahakkuk girişi.", cardLabel: "Hakediş Kartı", entryLabel: "Hakediş Fişi" },
-    pnl: { title: "Kar Zarar Merkezi", subtitle: "Gelir, gider ve marj analizleri.", cardLabel: "Analiz Kartı", entryLabel: "Analiz Fişi" },
-    plans: { title: "Ödeme Planı Merkezi", subtitle: "Vade kartları ve plan girişleri.", cardLabel: "Plan Kartı", entryLabel: "Plan Fişi" },
-    reports: { title: "Raporlama Merkezi", subtitle: "Filtreli özetler, analizler ve dışa aktarma.", cardLabel: "Filtre Kartı", entryLabel: "Rapor Girişi" },
-    users: { title: "Kullanıcı Yönetimi", subtitle: "Yetki, hesap ve parola düzeni.", cardLabel: "Kullanıcı Kartı", entryLabel: "Hesap Girişi" },
+    finance: { title: "Kasa Çalışma Alanı", subtitle: "Nakit tahsilat, ödeme ve kasa hareketleri.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    warehouse: { title: "Stok Çalışma Alanı", subtitle: "Malzeme kartları ve depo hareketleri.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    bank: { title: "Banka Çalışma Alanı", subtitle: "Hesaplar ve banka hareketleri.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    checks: { title: "Çek / Senet Çalışma Alanı", subtitle: "Portföy kartları ve vadeli takip.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    sales: { title: "Satış Çalışma Alanı", subtitle: "Müşteri kartı, satış faturası ve tahsilat akışı.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    purchasing: { title: "Satınalma Çalışma Alanı", subtitle: "Tedarikçi kartı, fatura girişi ve ödeme planı.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    partners: { title: "Cari Hesap Çalışma Alanı", subtitle: "Müşteri ve tedarikçi kartları ile açık bakiyeler.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    projects: { title: "İş Takibi Çalışma Alanı", subtitle: "Proje kartları ve şantiye akışı.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    documents: { title: "Evrak Çalışma Alanı", subtitle: "Dosya kartları ve takip kayıtları.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    delivery: { title: "İrsaliye Çalışma Alanı", subtitle: "Sevkiyat kartları ve irsaliye girişi.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    progress: { title: "Hakediş Çalışma Alanı", subtitle: "Hakediş kartları ve tahakkuk girişi.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    pnl: { title: "Kar Zarar Merkezi", subtitle: "Gelir, gider ve marj analizleri.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    plans: { title: "Ödeme Planı Merkezi", subtitle: "Vade kartları ve plan girişleri.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    reports: { title: "Raporlama Merkezi", subtitle: "Filtreli özetler, analizler ve dışa aktarma.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
+    users: { title: "Sistem Modülü", subtitle: "Kullanıcı, rol ve sistem işlemleri.", cardLabel: "Kart Ekle", entryLabel: "Hareket Ekle" },
   };
-  return map[tab] || map.dashboard;
+  return map[tab] || map.reports;
 }
 
 function decorateWorkspace(tab, html) {
@@ -2393,7 +2872,8 @@ function decorateWorkspace(tab, html) {
         <div class="workspace-actions">
           <button type="button" class="workspace-action" data-workspace-action="card">${esc(meta.cardLabel)}</button>
           <button type="button" class="workspace-action primary" data-workspace-action="entry">${esc(meta.entryLabel)}</button>
-          <button type="button" class="workspace-action ghost" data-workspace-action="list">Liste</button>
+          <button type="button" class="workspace-action ghost" data-workspace-action="crud">CRUD</button>
+          <button type="button" class="workspace-action ghost" data-workspace-action="reports">Raporlama</button>
         </div>
       </header>
       <div class="workspace-body">${html}</div>
@@ -2420,13 +2900,13 @@ function showWorkspaceDrawer(action) {
   const drawer = document.getElementById("workspace-drawer");
   if (!drawer) return;
   const meta = workspaceMeta(state.activeTab);
-  const title = action === "entry" ? meta.entryLabel : action === "card" ? meta.cardLabel : "Liste";
+  const title = action === "entry" ? meta.entryLabel : action === "card" ? meta.cardLabel : "CRUD";
   const note =
     action === "entry"
-      ? "Bu alan kayıt ve fiş oluşturma için ayrılmıştır."
+      ? "Bu alan hareket kaydı oluşturma için ayrılmıştır."
       : action === "card"
         ? "Bu alan kart, master data ve ana kayıtlar için ayrılmıştır."
-        : "Bu alan mevcut kayıtları ve operasyon listesini gösterir.";
+        : "Bu alan mevcut kayıtları görüntüleme, güncelleme ve silme işlemleri içindir.";
 
   drawer.innerHTML = `
     <div class="drawer-head">
@@ -2440,12 +2920,12 @@ function showWorkspaceDrawer(action) {
     <div class="drawer-panel">
       <div class="drawer-card">
         <h3>Hızlı Geçiş</h3>
-        <p>İlgili giriş alanına gidip işlem yapabilirsin. Kart ve fiş akışı bu panel üzerinden ayrıştırıldı.</p>
+        <p>İlgili giriş alanına gidip işlem yapabilirsin. Kart, hareket ve CRUD akışı bu panel üzerinden ayrıştırıldı.</p>
       </div>
       <div class="drawer-actions">
-        <button type="button" class="workspace-action primary drawer-action" data-drawer-go="entry">Fiş girişine git</button>
+        <button type="button" class="workspace-action primary drawer-action" data-drawer-go="entry">Hareket girişine git</button>
         <button type="button" class="workspace-action drawer-action" data-drawer-go="card">Kart alanına git</button>
-        <button type="button" class="workspace-action ghost drawer-action" data-drawer-go="list">Listeye git</button>
+        <button type="button" class="workspace-action ghost drawer-action" data-drawer-go="crud">CRUD alanına git</button>
       </div>
     </div>
   `;
@@ -2485,50 +2965,9 @@ function hideWorkspaceDrawer() {
 }
 
 function renderMetrics() {
-  const metrics = [
-    {
-      label: "Nakit Pozisyonu",
-      value: money(journalBalance("1000") + journalBalance("1020")),
-      note: "Kasa ve banka toplamı",
-    },
-    {
-      label: "Ticari Alacaklar",
-      value: money(Math.max(0, journalBalance("1200"))),
-      note: "Tahsil edilmemiş satışlar",
-    },
-    {
-      label: "Ticari Borçlar",
-      value: money(Math.max(0, -journalBalance("3200"))),
-      note: "Ödenmemiş satınalma",
-    },
-    {
-      label: "Aktif Proje",
-      value: String(state.projects.filter((project) => project.status !== "kapali").length),
-      note: "Devam eden işler",
-    },
-    {
-      label: "Açık Evrak",
-      value: String(state.documents.filter((document) => document.status !== "tamam").length),
-      note: "Takipteki dosyalar",
-    },
-    {
-      label: "Net Kar",
-      value: money(computeNetProfit()),
-      note: "Kâr-zarar özeti",
-    },
-  ];
-
-  document.getElementById("metrics").innerHTML = metrics
-    .map(
-      (metric) => `
-        <article class="metric-card">
-          <div class="metric-label">${esc(metric.label)}</div>
-          <div class="metric-value">${esc(metric.value)}</div>
-          <div class="metric-note">${esc(metric.note)}</div>
-        </article>
-      `,
-    )
-    .join("");
+  const metricsNode = document.getElementById("metrics");
+  if (!metricsNode) return;
+  metricsNode.innerHTML = "";
 }
 
 function renderTab(tab) {
@@ -2536,10 +2975,6 @@ function renderTab(tab) {
   if (enterpriseModule) return enterpriseModule;
 
   switch (tab) {
-    case "dashboard":
-      return renderDashboard();
-    case "ledger":
-      return renderLedger();
     case "finance":
       return renderFinance();
     case "warehouse":
@@ -2571,7 +3006,7 @@ function renderTab(tab) {
     case "users":
       return renderUsers();
     default:
-      return renderDashboard();
+      return renderReportsV2();
   }
 }
 
@@ -2583,14 +3018,19 @@ function renderEnterpriseModule(tab) {
   const selectedId = workspaceUi.selectedByTab[tab] || cards[0]?.id || "";
   const selected = cards.find((card) => card.id === selectedId) || cards[0] || null;
   if (selected) workspaceUi.selectedByTab[tab] = selected.id;
+  const sectionLabels = {
+    cards: config.sections?.cards || "Kartlar",
+    movements: config.sections?.movements || "Hareketler",
+    reports: config.sections?.reports || "Raporlama",
+  };
 
   return `
     <div class="enterprise-module">
       <div class="module-accordion" aria-label="${esc(config.title)} bölümleri">
         ${[
-          ["cards", "Kartlar"],
-          ["movements", "Hareketler"],
-          ["reports", "Raporlama"],
+          ["cards", sectionLabels.cards],
+          ["movements", sectionLabels.movements],
+          ["reports", sectionLabels.reports],
         ]
           .map(
             ([id, label]) => `
@@ -2650,6 +3090,7 @@ function renderCardListTable(config, cards) {
       <table>
         <thead>
           <tr>
+            <th>Seç</th>
             ${config.cardColumns.map((column) => `<th>${esc(column.label)}</th>`).join("")}
             <th>İşlem</th>
           </tr>
@@ -2659,12 +3100,14 @@ function renderCardListTable(config, cards) {
             ? cards
                 .map(
                   (card) => `
-                    <tr class="${workspaceUi.selectedByTab[state.activeTab] === card.id ? "selected-row" : ""}">
+                    <tr class="selectable-card-row ${workspaceUi.selectedByTab[state.activeTab] === card.id ? "selected-row" : ""}" data-card-row="${esc(card.id)}" data-next-view="movements" tabindex="0" title="Kartı seçmek için tıklayın, rapor için sağ tıklayın veya çift tıklayın.">
+                      <td><span class="select-dot" aria-label="${workspaceUi.selectedByTab[state.activeTab] === card.id ? "Seçili" : "Seç"}"></span></td>
                       ${config.cardColumns.map((column) => `<td>${esc(column.value(card))}</td>`).join("")}
                       <td>
                         <div class="row-actions">
-                          <button type="button" class="link-btn" data-card-select="${esc(card.id)}">Aç</button>
-                          ${config.cardForm ? `<button type="button" class="link-btn" data-card-edit="${esc(card.id)}">Düzenle</button>` : ""}
+                          <button type="button" class="link-btn" data-card-select="${esc(card.id)}" data-next-view="movements">A?</button>
+                          <button type="button" class="link-btn" data-card-select="${esc(card.id)}" data-next-view="reports">Rapor</button>
+                          ${config.cardForm ? `<button type="button" class="link-btn" data-card-edit="${esc(card.id)}">D?zenle</button>` : ""}
                           ${config.deleteCard ? `<button type="button" class="link-btn danger-link" data-card-delete="${esc(card.id)}">Sil</button>` : ""}
                         </div>
                       </td>
@@ -2672,7 +3115,7 @@ function renderCardListTable(config, cards) {
                   `,
                 )
                 .join("")
-            : `<tr><td colspan="${config.cardColumns.length + 1}" class="muted">Tanımlı kart yok.</td></tr>`}
+            : `<tr><td colspan="${config.cardColumns.length + 2}" class="muted">Tanımlı kart yok.</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -2717,7 +3160,12 @@ function renderSelectedCardSummary(config, selected) {
         <h2 class="section-title">${esc(selected.title)}</h2>
         <p class="section-subtitle">${esc(selected.subtitle || "")}</p>
       </div>
-      <button type="button" class="ghost-btn" data-module-view="cards">Kartlara dön</button>
+      <div class="row-actions">
+        <button type="button" class="ghost-btn" data-card-export="excel">Excel</button>
+        <button type="button" class="ghost-btn" data-card-export="pdf">PDF</button>
+        <button type="button" class="ghost-btn" data-module-view="reports">Rapor</button>
+        <button type="button" class="ghost-btn" data-module-view="cards">${esc(config.sections?.cards || "Kartlara")} dön</button>
+      </div>
     </div>
     <div class="card-kpis">
       ${(config.kpis ? config.kpis(selected) : [])
@@ -2781,7 +3229,12 @@ function renderModuleReports(config, selected) {
           <h2 class="section-title">${esc(selected.title)} raporu</h2>
           <p class="section-subtitle">Kart bazlı özet, risk ve son hareket bilgileri.</p>
         </div>
-        <button type="button" class="ghost-btn" data-module-view="cards">Kart değiştir</button>
+        <div class="row-actions">
+          <button type="button" class="ghost-btn" data-card-export="excel">Excel</button>
+          <button type="button" class="ghost-btn" data-card-export="pdf">PDF</button>
+          <button type="button" class="ghost-btn" data-module-view="movements">Hareketler</button>
+          <button type="button" class="ghost-btn" data-module-view="cards">${esc(config.sections?.cards || "Kart")} değiştir</button>
+        </div>
       </div>
       <div class="report-summary-grid">
         ${report
@@ -2987,21 +3440,25 @@ function partnerModuleConfig() {
   return simpleModuleConfig({
     title: "Cari",
     cardCollection: "partners",
+    sections: { cards: "Cariler", movements: "Cari Hareketler", reports: "Cari Raporlama" },
     cardLabel: "Cari kartlar",
     cardTitle: "Müşteri / tedarikçi kartları",
-    cardSubtitle: "Cari seçildiğinde açık planlar, tahsilat/ödeme ve muhasebe hareketleri kart bazında görülür.",
+    cardSubtitle: "Cari seçildiğinde açık planlar ve tahsilat/ödeme hareketleri kart bazında görülür.",
     cards: state.partners.map((p) => ({ id: p.id, title: p.name, subtitle: p.type, raw: p })),
     cardColumns: [
       { label: "Cari", value: (c) => c.raw.name },
       { label: "Tür", value: (c) => c.raw.type },
       { label: "Bakiye", value: (c) => money(partnerBalance(c.id)) },
     ],
-    movements: (card) => state.journalEntries.filter((entry) => entry.partnerId === card.id),
+    movements: (card) => partnerMovements(card.raw),
     movementColumns: [
       { label: "Tarih", value: (m) => datePretty(m.date) },
-      { label: "Modül", value: (m) => moduleLabel(m.module) },
+      { label: "Hareket", value: (m) => m.type },
       { label: "Açıklama", value: (m) => m.description },
       { label: "Referans", value: (m) => m.reference || "-" },
+      { label: "Borç", value: (m) => money(m.debit || 0) },
+      { label: "Alacak", value: (m) => money(m.credit || 0) },
+      { label: "Detay", value: (m) => m.detail || "-" },
     ],
     cardForm: (item) => renderPartnersCardFormOnly(item),
     movementForm: () => `<div class="empty-state">Cari hareketler satış, satınalma, kasa ve banka fişlerinden oluşur.</div>`,
@@ -3095,12 +3552,15 @@ function invoiceModuleConfig(kind) {
     cardCollection: isSales ? "invoices" : "purchaseBills",
     cardLabel: isSales ? "Fatura kartları" : "Alış fatura kartları",
     cardTitle: isSales ? "Satış faturaları" : "Satınalma faturaları",
-    cardSubtitle: "Fatura seçildiğinde bağlı muhasebe ve ödeme planı hareketleri gösterilir.",
+    cardSubtitle: "Fatura seçildiğinde bağlı ödeme planı hareketleri gösterilir.",
     cards: list.map((item) => ({ id: item.id, title: item.number, subtitle: item.description || "", raw: item })),
     cardColumns: [
       { label: "No", value: (c) => c.raw.number },
+      ...(isSales ? [{ label: "Kaynak", value: (c) => invoiceSourceLabel(c.raw) }] : []),
       { label: "Tarih", value: (c) => datePretty(c.raw.date) },
+      ...(isSales ? [{ label: "Cari", value: (c) => partnerById(c.raw.customerId)?.name || "-" }] : []),
       { label: "Tutar", value: (c) => money(c.raw.total) },
+      ...(isSales ? [{ label: "Detay", value: (c) => invoiceDetailSummary(c.raw) }] : []),
       { label: "Durum", value: (c) => c.raw.status },
     ],
     movements: (card) => state.journalEntries.filter((entry) => entry.reference === card.raw.number),
@@ -3108,10 +3568,27 @@ function invoiceModuleConfig(kind) {
       { label: "Tarih", value: (m) => datePretty(m.date) },
       { label: "Açıklama", value: (m) => m.description },
       { label: "Modül", value: (m) => moduleLabel(m.module) },
+      ...(isSales ? [{ label: "Cari", value: (m) => (m.partnerId ? partnerById(m.partnerId)?.name || "-" : "-") }] : []),
+      ...(isSales ? [{ label: "Proje", value: (m) => (m.projectId ? projectById(m.projectId)?.name || "-" : "-") }] : []),
       { label: "Referans", value: (m) => m.reference || "-" },
     ],
     cardForm: (item) => (isSales ? renderSalesCardFormOnly(item) : renderPurchasingCardFormOnly(item)),
-    movementForm: () => `<div class="empty-state">Fatura hareketleri muhasebe ve ödeme planı üzerinden oluşur.</div>`,
+    movementForm: () => `<div class="empty-state">Fatura hareketleri ödeme planı üzerinden oluşur.</div>`,
+    report: isSales
+      ? (card) => {
+          const invoice = card.raw;
+          const progress = progressByInvoice(invoice);
+          const partnerName = partnerById(invoice.customerId)?.name || "-";
+          return [
+            { label: "Kaynak", value: invoiceSourceLabel(invoice), note: progress ? `Hakediş ${progress.number}` : "Manuel satış faturası" },
+            { label: "Cari", value: partnerName, note: `Cari bakiye: ${money(partnerBalance(invoice.customerId))}` },
+            { label: "Kar/Zarar Kaydı", value: money(invoice.net || 0), note: "6000 Satış Gelirleri hesabına işlenir" },
+            { label: "Net Tahsilat", value: money(invoice.total || 0), note: "Tahsilat planına aktarılan tutar" },
+            { label: "KDV Tevkifat", value: money(invoice.vatWithholdingAmount || 0), note: "Hakedişten gelen kesinti" },
+            { label: "Stopaj", value: money(invoice.withholdingAmount || 0), note: "Yıllara sari iş kesintisi" },
+          ];
+        }
+      : undefined,
   });
 }
 
@@ -3139,19 +3616,26 @@ function simpleModuleConfig(config) {
       { label: "Hareket", value: String(config.movements(card).length) },
       { label: "Kart", value: card.title },
     ],
-    report: (card) => [
-      { label: "Kart", value: card.title, note: card.subtitle || "" },
-      { label: "Hareket Adedi", value: String(config.movements(card).length), note: "Seçili kart bazında" },
-      { label: "Son Durum", value: config.cardColumns.at(-1)?.value(card) || "-", note: "Kart özeti" },
-    ],
+    report:
+      config.report ||
+      ((card) => [
+        { label: "Kart", value: card.title, note: card.subtitle || "" },
+        { label: "Hareket Adedi", value: String(config.movements(card).length), note: "Seçili kart bazında" },
+        { label: "Son Durum", value: config.cardColumns.at(-1)?.value(card) || "-", note: "Kart özeti" },
+      ]),
   };
 }
 
 function partnerBalance(partnerId) {
-  return state.journalEntries.reduce((sum, entry) => {
-    if (entry.partnerId !== partnerId) return sum;
-    return sum + entry.lines.reduce((lineSum, line) => lineSum + (line.debit || 0) - (line.credit || 0), 0);
-  }, 0);
+  const partner = partnerById(partnerId);
+  if (!partner) return 0;
+  const receivableOpen = state.paymentPlans
+    .filter((plan) => plan.partnerId === partner.id && plan.direction === "receivable")
+    .reduce((sum, plan) => sum + planOpenAmount(plan), 0);
+  const payableOpen = state.paymentPlans
+    .filter((plan) => plan.partnerId === partner.id && plan.direction === "payable")
+    .reduce((sum, plan) => sum + planOpenAmount(plan), 0);
+  return round2(receivableOpen - payableOpen);
 }
 
 function renderWarehouseCardFormOnly(item = null) {
@@ -3297,10 +3781,10 @@ function renderDashboard() {
               <div class="section-label">Özet</div>
               <h2 class="section-title">Yönetim paneli</h2>
               <p class="section-subtitle">
-                Tüm operasyonlar, genel muhasebeye anlık işlenen kayıtlarla birlikte izlenir.
+                Tüm operasyonlar finans ve süreç akışlarıyla birlikte izlenir.
               </p>
             </div>
-            <span class="pill">Muhasebe omurgası aktif</span>
+            <span class="pill">Operasyon omurgası aktif</span>
           </div>
           <div class="stack">
             <div class="table-wrap">
@@ -3315,7 +3799,7 @@ function renderDashboard() {
                 <tbody>
                   <tr><td>Açık vade</td><td>${esc(String(overduePlans.length))}</td><td class="muted">Geciken ödeme planı satırları</td></tr>
                   <tr><td>Yakın evrak</td><td>${esc(String(dueDocuments.length))}</td><td class="muted">14 gün içinde takip edilmesi gereken dosyalar</td></tr>
-                  <tr><td>Fiş adedi</td><td>${esc(String(state.journalEntries.length))}</td><td class="muted">Muhasebe hareketlerinin tamamı</td></tr>
+                  <tr><td>İşlem adedi</td><td>${esc(String(state.cashTransactions.length + state.invoices.length + state.purchaseBills.length))}</td><td class="muted">Finans ve ticari hareketler</td></tr>
                   <tr><td>Haciz/uyarı</td><td>${esc(String(state.cashTransactions.length))}</td><td class="muted">Tahsilat ve ödeme kayıtları</td></tr>
                 </tbody>
               </table>
@@ -3714,7 +4198,7 @@ function renderWarehouse() {
         <div class="section-label">Stok yönetimi</div>
         <h2 class="section-title">Malzeme kartı ve depo hareketi</h2>
         <p class="section-subtitle">
-          İnşaat firması için stok hareketi, satınalma ve şantiye tüketimiyle doğrudan muhasebeye bağlanır.
+          İnşaat firması için stok hareketi, satınalma ve şantiye tüketimi tek akışta izlenir.
         </p>
 
         <form class="form-grid three" data-form="stock-item">
@@ -3884,7 +4368,7 @@ function renderBank() {
         <div class="section-label">Banka yönetimi</div>
         <h2 class="section-title">Banka hesapları ve hareketleri</h2>
         <p class="section-subtitle">
-          Banka hesapları, genel muhasebe 1020 grubu ile paralel izlenir ve tüm giriş/çıkışlar fişlenir.
+          Banka hesapları üzerinden tüm giriş ve çıkış hareketleri tek ekranda izlenir.
         </p>
 
         <form class="form-grid three" data-form="bank-account">
@@ -4216,9 +4700,14 @@ function renderSales() {
             <div><span class="muted">Tarih</span><strong>${esc(datePretty(latestInvoice.date))}</strong></div>
             <div><span class="muted">Müşteri</span><strong>${esc(partnerById(latestInvoice.customerId)?.name || "-")}</strong></div>
             <div><span class="muted">Proje</span><strong>${esc(projectById(latestInvoice.projectId)?.name || "-")}</strong></div>
+            <div><span class="muted">Kaynak</span><strong>${esc(invoiceSourceLabel(latestInvoice))}</strong></div>
+            <div><span class="muted">Hakediş</span><strong>${esc(progressByInvoice(latestInvoice)?.number || "-")}</strong></div>
             <div><span class="muted">Net</span><strong>${esc(money(latestInvoice.net))}</strong></div>
             <div><span class="muted">KDV</span><strong>${esc(money(latestInvoice.vat))}</strong></div>
-            <div><span class="muted">Toplam</span><strong>${esc(money(latestInvoice.total))}</strong></div>
+            <div><span class="muted">KDV Tevkifatı</span><strong>${esc(money(latestInvoice.vatWithholdingAmount || 0))}</strong></div>
+            <div><span class="muted">Stopaj</span><strong>${esc(money(latestInvoice.withholdingAmount || 0))}</strong></div>
+            <div><span class="muted">Brüt Toplam</span><strong>${esc(money(latestInvoice.grossTotal || round2((latestInvoice.net || 0) + (latestInvoice.vat || 0))))}</strong></div>
+            <div><span class="muted">Net Tahsilat</span><strong>${esc(money(latestInvoice.total))}</strong></div>
             <div><span class="muted">Vade</span><strong>${esc(datePretty(latestInvoice.dueDate))}</strong></div>
           </div>
           <div class="signature-grid">
@@ -4238,10 +4727,15 @@ function renderSales() {
               <tr>
                 <th>Tarih</th>
                 <th>No</th>
+                <th>Kaynak</th>
                 <th>Müşteri</th>
+                <th>Proje</th>
+                <th>Hakediş Detayı</th>
                 <th>Net</th>
                 <th>KDV</th>
-                <th>Toplam</th>
+                <th>KDV Tevkifat</th>
+                <th>Stopaj</th>
+                <th>Net Tahsilat</th>
                 <th>Vade</th>
               </tr>
             </thead>
@@ -4252,9 +4746,14 @@ function renderSales() {
                     <tr>
                       <td>${esc(datePretty(invoice.date))}</td>
                       <td>${esc(invoice.number)}</td>
+                      <td><span class="pill">${esc(invoiceSourceLabel(invoice))}</span></td>
                       <td>${esc(partnerById(invoice.customerId)?.name || "-")}</td>
+                      <td>${esc(projectById(invoice.projectId)?.name || "-")}</td>
+                      <td>${esc(invoiceDetailSummary(invoice))}</td>
                       <td>${esc(money(invoice.net))}</td>
                       <td>${esc(money(invoice.vat))}</td>
+                      <td>${esc(money(invoice.vatWithholdingAmount || 0))}</td>
+                      <td>${esc(money(invoice.withholdingAmount || 0))}</td>
                       <td>${esc(money(invoice.total))}</td>
                       <td>${esc(datePretty(invoice.dueDate))}</td>
                     </tr>
@@ -4394,17 +4893,7 @@ function renderPurchasing() {
 function renderPartners() {
   const partnerBalances = state.partners.map((partner) => {
     const relevantAccount = partner.type === "customer" ? "1200" : "3200";
-    const balance = journalBalance(relevantAccount);
-    const total = state.journalEntries.reduce((sum, entry) => {
-      if (entry.partnerId !== partner.id) return sum;
-      return (
-        sum +
-        entry.lines.reduce((lineSum, line) => {
-          if (line.accountId !== relevantAccount) return lineSum;
-          return lineSum + (line.debit || 0) - (line.credit || 0);
-        }, 0)
-      );
-    }, 0);
+    const total = partnerBalance(partner.id);
 
     const plans = state.paymentPlans.filter((plan) => plan.partnerId === partner.id);
     const open = plans.reduce((sum, plan) => sum + Math.max(0, plan.amount - plan.paidAmount), 0);
@@ -4424,7 +4913,7 @@ function renderPartners() {
         <div class="section-label">Cari hesaplar</div>
         <h2 class="section-title">Müşteri ve tedarikçi bakiyeleri</h2>
         <p class="section-subtitle">
-          Cari kayıtlar, faturalar ve ödemeler üzerinden otomatik oluşur. Geciken planlar burada görünür.
+          Cari bakiyeler satış/satınalma ve tahsilat/ödeme planları üzerinden otomatik güncellenir.
         </p>
       </section>
 
@@ -4436,6 +4925,7 @@ function renderPartners() {
                 <th>Cari</th>
                 <th>Tip</th>
                 <th>Hesap</th>
+                <th>Bakiye</th>
                 <th>Açık Tutar</th>
                 <th>Vade Adedi</th>
               </tr>
@@ -4448,6 +4938,7 @@ function renderPartners() {
                       <td>${esc(partner.name)}</td>
                       <td class="muted">${esc(partner.type)}</td>
                       <td>${esc(partner.relevantAccount)}</td>
+                      <td class="${partner.balance >= 0 ? "success" : "danger"}">${esc(money(partner.balance))}</td>
                       <td class="${partner.open >= 0 ? "success" : "danger"}">${esc(money(partner.open))}</td>
                       <td>${esc(String(partner.dueCount))}</td>
                     </tr>
@@ -4808,6 +5299,7 @@ function renderProgress() {
     ? state.progressBills.reduce((sum, bill) => sum + bill.percentage, 0) / state.progressBills.length
     : 0;
   const latestProgress = state.progressBills[0] || null;
+  const progressFormOpen = Boolean(workspaceUi.progressFormOpen);
   return `
     <div class="page-grid">
       <section class="form-grid three">
@@ -4837,9 +5329,13 @@ function renderProgress() {
         <div class="section-label">Hakediş</div>
         <h2 class="section-title">İş bazlı tahakkuk</h2>
         <p class="section-subtitle">
-          Proje ilerleme yüzdesine göre hakediş faturası oluşturur, otomatik olarak gelir ve tahsilat planı üretir.
+          Proje ilerleme yüzdesine göre hakediş kaydı oluşturur; onaylanınca satış faturası oluşturulur.
         </p>
+        <button type="button" class="ghost-btn" data-progress-toggle-form>
+          ${progressFormOpen ? "Tahakkuk girişini gizle" : "Tahakkuk girişi aç"}
+        </button>
 
+        ${progressFormOpen ? `
         <form class="form-grid three" data-form="progress-bill">
           <div class="field">
             <label>Tarih</label>
@@ -4894,8 +5390,7 @@ function renderProgress() {
             <label>Durum</label>
             <select name="status">
               <option value="taslak">Taslak</option>
-              <option value="onay">Onay</option>
-              <option value="kesildi">Kesildi</option>
+              <option value="onay_bekliyor">Onay Bekliyor</option>
             </select>
           </div>
           <div class="field" style="grid-column: 1 / -1;">
@@ -4904,9 +5399,10 @@ function renderProgress() {
           </div>
           <div class="field">
             <label>&nbsp;</label>
-            <button class="primary-btn" type="submit">Hakediş Kes</button>
+            <button class="primary-btn" type="submit">Hakediş Kaydet</button>
           </div>
         </form>
+        ` : `<div class="empty-state">Tahakkuk giriş ekranı gizli. Açmak için yukarıdaki butonu kullanın.</div>`}
       </section>
 
       <section class="report-card print-doc">
@@ -4924,6 +5420,8 @@ function renderProgress() {
             <div><span class="muted">Tarih</span><strong>${esc(datePretty(latestProgress.date))}</strong></div>
             <div><span class="muted">Proje</span><strong>${esc(latestProgress.projectName)}</strong></div>
             <div><span class="muted">Cari</span><strong>${esc(latestProgress.customerName)}</strong></div>
+            <div><span class="muted">Durum</span><strong>${esc(progressStatusLabel(latestProgress.status))}</strong></div>
+            <div><span class="muted">Satış Faturası</span><strong>${esc(latestProgress.invoiceNumber || "-")}</strong></div>
             <div><span class="muted">İlerleme</span><strong>${esc(String(latestProgress.percentage))}%</strong></div>
             <div><span class="muted">Tutar</span><strong>${esc(money(latestProgress.amount))}</strong></div>
             <div><span class="muted">KDV</span><strong>${esc(money(latestProgress.vat))}</strong></div>
@@ -4950,31 +5448,55 @@ function renderProgress() {
                 <th>No</th>
                 <th>Proje</th>
                 <th>Cari</th>
+                <th>Durum</th>
+                <th>Satış Faturası</th>
                 <th>İlerleme</th>
                 <th>Tutar</th>
                 <th>KDV</th>
                 <th>KDV Tevkifat</th>
                 <th>Stopaj</th>
                 <th>Net Tahsilat</th>
+                <th>İşlem</th>
               </tr>
             </thead>
             <tbody>
               ${state.progressBills
                 .map(
-                  (bill) => `
+                  (bill) => {
+                    const expanded = Boolean(workspaceUi.progressExpandedById[bill.id]);
+                    return `
                     <tr>
-                      <td>${esc(datePretty(bill.date))}</td>
+                      <td><button type="button" class="link-btn" data-progress-toggle-row="${esc(bill.id)}">${expanded ? "▾" : "▸"} ${esc(datePretty(bill.date))}</button></td>
                       <td>${esc(bill.number)}</td>
                       <td>${esc(bill.projectName)}</td>
                       <td>${esc(bill.customerName)}</td>
+                      <td><span class="pill">${esc(progressStatusLabel(bill.status))}</span></td>
+                      <td>${esc(bill.invoiceNumber || "-")}</td>
                       <td>${esc(String(bill.percentage))}%</td>
                       <td>${esc(money(bill.amount))}</td>
                       <td>${esc(money(bill.vat))}</td>
                       <td>${esc(money(bill.vatWithholdingAmount || 0))}</td>
                       <td>${esc(money(bill.withholdingAmount || 0))}</td>
                       <td>${esc(money(bill.total))}</td>
+                      <td>
+                        ${
+                          bill.invoiceId
+                            ? `<span class="muted">Faturalaştı</span>`
+                            : `<button type="button" class="link-btn" data-progress-approve="${esc(bill.id)}">Onayla / Faturaya Çevir</button>`
+                        }
+                      </td>
                     </tr>
-                  `,
+                    ${
+                      expanded
+                        ? `<tr>
+                            <td colspan="13" class="muted">
+                              <strong>Detay:</strong> Not: ${esc(bill.note || "-")} | Vade: ${esc(bill.dueDate ? datePretty(bill.dueDate) : "-")} | Brüt: ${esc(money(bill.grossTotal || (bill.amount + bill.vat)))} | Onay: ${esc(bill.approvedAt ? datePretty(bill.approvedAt) : "-")}
+                            </td>
+                          </tr>`
+                        : ""
+                    }
+                  `;
+                  },
                 )
                 .join("")}
             </tbody>
@@ -4986,69 +5508,211 @@ function renderProgress() {
 }
 
 function renderPnL() {
-  const rows = [
-    { label: "Satış Gelirleri", value: accountNet("6000"), color: "accent" },
-    { label: "Satılan Hizmet Maliyeti", value: accountNet("6210"), color: "danger" },
-    { label: "Direkt İşçilik", value: accountNet("6300"), color: "danger" },
-    { label: "Genel Yönetim Giderleri", value: accountNet("7400"), color: "danger" },
-    { label: "Finansman Giderleri", value: accountNet("7700"), color: "danger" },
-  ];
+  return renderPnlFromInvoices();
+}
 
-  const revenue = Math.max(0, accountNet("6000"));
+function renderPnlFromInvoices() {
+  const salesRows = getPnlSalesRows();
+  const revenue = round2(salesRows.reduce((sum, row) => sum + row.net, 0));
   const expense = Math.max(0, accountNet("6210")) + Math.max(0, accountNet("6300")) + Math.max(0, accountNet("7400")) + Math.max(0, accountNet("7700"));
   const gross = revenue - expense;
+  const salesDetailOpen = workspaceUi.pnlDetailOpen === "sales";
+  const rows = [
+    { id: "sales", label: "Satış Gelirleri", value: revenue, count: salesRows.length },
+    { label: "Satılan Hizmet Maliyeti", value: accountNet("6210") },
+    { label: "Direkt İşçilik", value: accountNet("6300") },
+    { label: "Genel Yönetim Giderleri", value: accountNet("7400") },
+    { label: "Finansman Giderleri", value: accountNet("7700") },
+  ];
 
   return `
-    <div class="page-grid">
-      <section class="report-card">
-        <div class="section-label">Kar / zarar</div>
-        <h2 class="section-title">İşletme sonucu</h2>
-        <p class="section-subtitle">
-          Muhasebe fişlerinden türeyen performans özeti. İnşaat firmasında gelir genelde hakediş, maliyet ise malzeme, işçilik ve genel giderlerden oluşur.
-        </p>
-
-        <div class="form-grid three">
-          <div class="metric-card">
-            <div class="metric-label">Gelir</div>
-            <div class="metric-value">${esc(money(revenue))}</div>
-            <div class="metric-note">6000 grup toplamı</div>
+    <div class="page-grid financial-report-shell">
+      <section class="financial-report-hero">
+        <div class="financial-report-brand">
+          <div class="financial-report-logo">AE</div>
+          <div>
+            <h2>Atlas ERP</h2>
+            <p>Mali İşler Yönetim Raporu</p>
           </div>
-          <div class="metric-card">
-            <div class="metric-label">Gider</div>
-            <div class="metric-value">${esc(money(expense))}</div>
-            <div class="metric-note">Maliyet ve operasyon giderleri</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">Net Kar</div>
-            <div class="metric-value ${gross >= 0 ? "success" : "danger"}">${esc(money(gross))}</div>
-            <div class="metric-note">Fişlerden gelen sonuç</div>
+        </div>
+        <div class="financial-report-meta">
+          <strong>Kar / Zarar Performans Raporu</strong>
+          <div>
+            <span>Canlı veri</span>
+            <span>${esc(datePretty(todayISO()))}</span>
+            <span>Fatura bazlı gelir</span>
           </div>
         </div>
       </section>
 
-      <section class="report-card">
-        <div class="section-label">Dağılım</div>
-        <h2 class="section-title">Gelir ve gider barları</h2>
+      <section class="report-card report-panel">
+        <div class="report-section-title">
+          <div class="report-section-icon">₺</div>
+          <div>
+            <div class="section-label">Kar / zarar</div>
+            <h2 class="section-title">İşletme sonucu</h2>
+            <p class="section-subtitle">
+              Satış geliri doğrudan satış faturalarının KDV hariç net tutarlarından hesaplanır; KDV, tevkifat ve stopaj ayrı izlenir.
+            </p>
+          </div>
+          <div class="report-section-line"></div>
+        </div>
+
+        <div class="form-grid three kpi-hero">
+          <div class="metric-card kpi-card positive">
+            <div class="metric-label">Gelir</div>
+            <div class="metric-value">${esc(money(revenue))}</div>
+            <div class="metric-note">${esc(String(salesRows.length))} satış faturası net toplamı</div>
+          </div>
+          <div class="metric-card kpi-card negative">
+            <div class="metric-label">Gider</div>
+            <div class="metric-value">${esc(money(expense))}</div>
+            <div class="metric-note">Maliyet ve operasyon giderleri</div>
+          </div>
+          <div class="metric-card kpi-card ${gross >= 0 ? "positive" : "negative"}">
+            <div class="metric-label">Net Kar</div>
+            <div class="metric-value ${gross >= 0 ? "success" : "danger"}">${esc(money(gross))}</div>
+            <div class="metric-note">Fatura gelirleri - giderler</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="report-card report-panel">
+        <div class="report-section-title compact">
+          <div class="report-section-icon">%</div>
+          <div>
+            <div class="section-label">Dağılım</div>
+            <h2 class="section-title">Gelir ve gider barları</h2>
+          </div>
+          <div class="report-section-line"></div>
+        </div>
         <div class="report-bars">
           ${rows
             .map((row) => {
               const magnitude = Math.abs(row.value);
               const max = Math.max(1, ...rows.map((item) => Math.abs(item.value)));
               const percent = Math.max(8, (magnitude / max) * 100);
-              return `
-                <div class="bar-row">
-                  <div>${esc(row.label)}</div>
+              const content = `
+                  <div><strong>${esc(row.label)}</strong>${row.count !== undefined ? `<small>${esc(String(row.count))} fatura</small>` : ""}</div>
                   <div class="bar-track">
                     <div class="bar-fill" style="width:${percent}%;"></div>
                   </div>
                   <div class="${row.value >= 0 ? "success" : "danger"}">${esc(money(row.value))}</div>
-                </div>
               `;
+              return row.id === "sales"
+                ? `<button type="button" class="bar-row bar-row-button ${salesDetailOpen ? "active" : ""}" data-pnl-detail="sales" aria-expanded="${salesDetailOpen ? "true" : "false"}">${content}</button>`
+                : `<div class="bar-row">${content}</div>`;
             })
             .join("")}
         </div>
       </section>
+
+      ${salesDetailOpen ? renderPnlSalesDetails(salesRows) : ""}
     </div>
+  `;
+}
+
+function getPnlSalesRows() {
+  return (state.invoices || [])
+    .map((invoice) => {
+      const progress = progressByInvoice(invoice);
+      const net = round2(num(invoice.net ?? invoice.amount ?? 0));
+      const vat = round2(num(invoice.vat || 0));
+      const gross = round2(num(invoice.grossTotal || net + vat));
+      const deductions = round2(num(invoice.vatWithholdingAmount || 0) + num(invoice.withholdingAmount || 0));
+      const collectable = round2(num(invoice.total || gross - deductions));
+      const partner = partnerById(invoice.customerId);
+      const project = projectById(invoice.projectId);
+      return {
+        id: invoice.id,
+        date: invoice.date || "",
+        number: invoice.number || "-",
+        source: invoice.sourceType === "progress_bill" ? "Hakediş Faturası" : "Satış Faturası",
+        description: invoice.description || progress?.note || "-",
+        customerName: partner?.name || invoice.customerName || "-",
+        projectName: project?.name || progress?.projectName || "-",
+        net,
+        vat,
+        gross,
+        deductions,
+        collectable,
+        status: invoice.status || "open",
+      };
+    })
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+}
+
+function renderPnlSalesDetails(rows) {
+  const totals = rows.reduce(
+    (sum, row) => {
+      sum.net += row.net;
+      sum.vat += row.vat;
+      sum.gross += row.gross;
+      sum.deductions += row.deductions;
+      sum.collectable += row.collectable;
+      return sum;
+    },
+    { net: 0, vat: 0, gross: 0, deductions: 0, collectable: 0 },
+  );
+
+  return `
+    <section class="report-card report-panel">
+      <div class="section-head">
+        <div>
+          <div class="section-label">Ayrıntı</div>
+          <h2 class="section-title">Kar-zarara giren satış faturaları</h2>
+          <p class="section-subtitle">Gelir kolonunda sadece KDV hariç net fatura tutarı dikkate alınır.</p>
+        </div>
+        <span class="pill">${esc(String(rows.length))} fatura</span>
+      </div>
+      <div class="report-summary-grid">
+        <article><span>Net Satış</span><strong>${esc(money(totals.net))}</strong></article>
+        <article><span>KDV</span><strong>${esc(money(totals.vat))}</strong></article>
+        <article><span>Tevkifat / Stopaj</span><strong>${esc(money(totals.deductions))}</strong></article>
+        <article><span>Brüt</span><strong>${esc(money(totals.gross))}</strong></article>
+        <article><span>Net Tahsilat</span><strong>${esc(money(totals.collectable))}</strong></article>
+      </div>
+      <div class="table-wrap report-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tarih</th>
+              <th>Fatura</th>
+              <th>Kaynak</th>
+              <th>Cari</th>
+              <th>Proje</th>
+              <th>Açıklama</th>
+              <th>Net Satış</th>
+              <th>KDV</th>
+              <th>Kesinti</th>
+              <th>Net Tahsilat</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.length
+              ? rows
+                  .map(
+                    (row) => `
+                      <tr>
+                        <td>${esc(datePretty(row.date))}</td>
+                        <td>${esc(row.number)}</td>
+                        <td>${esc(row.source)}</td>
+                        <td>${esc(row.customerName)}</td>
+                        <td>${esc(row.projectName)}</td>
+                        <td>${esc(row.description)}</td>
+                        <td>${esc(money(row.net))}</td>
+                        <td>${esc(money(row.vat))}</td>
+                        <td>${esc(money(row.deductions))}</td>
+                        <td>${esc(money(row.collectable))}</td>
+                      </tr>
+                    `,
+                  )
+                  .join("")
+              : `<tr><td colspan="10" class="muted">Kar-zarara aktarılacak satış faturası yok.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </section>
   `;
 }
 
@@ -5165,10 +5829,14 @@ function renderReports() {
     <div class="page-grid">
       <section class="module-card">
         <div class="section-label">Raporlar</div>
-        <h2 class="section-title">Filtreli muhasebe ve operasyon raporu</h2>
+        <h2 class="section-title">Filtreli operasyon raporu</h2>
         <p class="section-subtitle">
-          Tarih aralığına göre satış, satınalma, fiş, tahsilat ve proje hareketlerini tek raporda toplayın.
+          Tarih aralığına göre satış, satınalma, tahsilat ve proje hareketlerini tek raporda toplayın.
         </p>
+        <div class="workspace-actions">
+          <button type="button" class="workspace-action" data-system-action="excel">Excel</button>
+          <button type="button" class="workspace-action" data-system-action="pdf">PDF</button>
+        </div>
 
         <form class="form-grid three" data-form="report-filter">
           <div class="field">
@@ -5183,7 +5851,7 @@ function renderReports() {
             <label>Modül</label>
             <select name="module">
               <option value="">Tümü</option>
-              ${["ledger", "finance", "sales", "purchasing", "warehouse", "bank"].map((module) => `<option value="${module}" ${filters.module === module ? "selected" : ""}>${esc(moduleLabel(module))}</option>`).join("")}
+              ${["finance", "sales", "purchasing", "warehouse", "bank"].map((module) => `<option value="${module}" ${filters.module === module ? "selected" : ""}>${esc(moduleLabel(module))}</option>`).join("")}
             </select>
           </div>
           <div class="field">
@@ -5306,10 +5974,14 @@ function renderReportsV2() {
     <div class="page-grid">
       <section class="module-card">
         <div class="section-label">Raporlar</div>
-        <h2 class="section-title">Filtreli muhasebe ve operasyon raporu</h2>
+        <h2 class="section-title">Filtreli operasyon raporu</h2>
         <p class="section-subtitle">
-          Tarih aralığına göre satış, satınalma, fiş, tahsilat ve proje hareketlerini tek raporda toplayın.
+          Tarih aralığına göre satış, satınalma, tahsilat ve proje hareketlerini tek raporda toplayın.
         </p>
+        <div class="workspace-actions">
+          <button type="button" class="workspace-action" data-system-action="excel">Excel</button>
+          <button type="button" class="workspace-action" data-system-action="pdf">PDF</button>
+        </div>
 
         <form class="form-grid three" data-form="report-filter">
           <div class="field">
@@ -5324,7 +5996,7 @@ function renderReportsV2() {
             <label>Modül</label>
             <select name="module">
               <option value="">Tümü</option>
-              ${["ledger", "finance", "sales", "purchasing", "warehouse", "bank"].map((module) => `<option value="${module}" ${filters.module === module ? "selected" : ""}>${esc(moduleLabel(module))}</option>`).join("")}
+              ${["finance", "sales", "purchasing", "warehouse", "bank"].map((module) => `<option value="${module}" ${filters.module === module ? "selected" : ""}>${esc(moduleLabel(module))}</option>`).join("")}
             </select>
           </div>
           <div class="field">
@@ -5646,9 +6318,27 @@ function renderReportsV2() {
 }
 
 function renderUsers() {
+  const systemTools = `
+    <section class="module-card">
+      <div class="section-label">Sistem</div>
+      <h2 class="section-title">Sistem işlemleri</h2>
+      <p class="section-subtitle">JSON, Excel, PDF, rehber, yazdırma ve oturum işlemleri bu modülden yönetilir.</p>
+      <div class="workspace-actions">
+        <button class="workspace-action" type="button" data-system-action="seed">Demo verisini yenile</button>
+        <button class="workspace-action" type="button" data-system-action="export">JSON indir</button>
+        <button class="workspace-action" type="button" data-system-action="excel">Excel</button>
+        <button class="workspace-action" type="button" data-system-action="pdf">PDF</button>
+        <button class="workspace-action" type="button" data-system-action="guide">Rehber</button>
+        <button class="workspace-action" type="button" data-system-action="print">Yazdır</button>
+        <button class="workspace-action danger-btn" type="button" data-system-action="logout">Çıkış</button>
+      </div>
+    </section>
+  `;
+
   if (currentUser?.user?.role !== "admin") {
     return `
       <div class="page-grid">
+        ${systemTools}
         <section class="panel">
           <h2 class="section-title">Erişim kısıtlı</h2>
           <p class="section-subtitle">Kullanıcı yönetimi sadece admin rolüne açıktır.</p>
@@ -5659,6 +6349,7 @@ function renderUsers() {
 
   return `
     <div class="page-grid">
+      ${systemTools}
       <section class="form-grid three">
         <article class="metric-card">
           <div class="metric-label">Kullanıcı</div>
@@ -5800,20 +6491,20 @@ function renderUsers() {
 
 function renderWholePageHtmlForExport() {
   const titleMap = {
-    sales: "SatÄ±ÅŸ FaturasÄ± PDF",
-    delivery: "Ä°rsaliye PDF",
-    progress: "HakediÅŸ PDF",
+    sales: "Satış Faturası PDF",
+    delivery: "İrsaliye PDF",
+    progress: "Hakediş PDF",
     reports: "Filtreli Rapor PDF",
   };
   const label = titleMap[state.activeTab] || "ERP PDF";
-  return `<div class="pdf-page"><div class="empty-state">${esc(label)} iÃ§in yazdÄ±rÄ±labilir belge bulunamadÄ±.</div></div>`;
+  return `<div class="pdf-page"><div class="empty-state">${esc(label)} için yazdırılabilir belge bulunamadı.</div></div>`;
 }
 
 function getPrintableSectionForExport() {
   const map = {
-    sales: "SatÄ±ÅŸ FaturasÄ± PDF",
-    delivery: "Ä°rsaliye PDF",
-    progress: "HakediÅŸ PDF",
+    sales: "Satış Faturası PDF",
+    delivery: "İrsaliye PDF",
+    progress: "Hakediş PDF",
     reports: "Filtreli Rapor PDF",
   };
   if (!map[state.activeTab]) return null;
@@ -5834,7 +6525,6 @@ function renderProjectRow(project) {
 
 function moduleLabel(module) {
   const map = {
-    ledger: "Genel Muhasebe",
     finance: "Kasa",
     sales: "Satış",
     purchasing: "Satınalma",
@@ -5880,7 +6570,7 @@ function accountNet(accountId) {
   const account = accountById(accountId);
   if (!account) return 0;
   const balance = journalBalance(accountId);
-  return account.normalSide === "debit" ? balance : balance;
+  return account.normalSide === "debit" ? balance : -balance;
 }
 
 function projectActuals(projectId) {

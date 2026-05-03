@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Atlas ERP</title>
-    <link rel="stylesheet" href="./styles.css?v=progress-tax-20260501" />
-    <script type="module" defer src="./app.js?v=progress-tax-20260501"></script>
+    <link rel="stylesheet" href="./styles.css?v=card-report-20260503b" />
+    <script type="module" defer src="./app.js?v=card-report-20260503b"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -23,7 +23,7 @@
         <div class="sidebar-card">
           <div class="sidebar-card-label">Sistem Durumu</div>
           <div class="sidebar-card-title">Modüler finans yapısı</div>
-          <p>Finans, genel muhasebeden ayrı ana menüdür; kasa, banka, çek/senet ve planlar kendi altında çalışır.</p>
+          <p>Finans ana menüsü; kasa, banka, çek/senet ve planlar tek akışta birlikte çalışır.</p>
         </div>
       </aside>
 
@@ -31,24 +31,13 @@
         <header class="topbar">
           <div>
             <div class="eyebrow">Kurumsal ERP Konsolu</div>
-            <h1>Finans, operasyon ve muhasebe ayrı modüllerde yönetilir.</h1>
+            <h1>Finans ve operasyon modülleri tek ekranda yönetilir.</h1>
             <p>
-              Modüler çalışma alanları, fiş akışı, cari takip, proje kontrolü ve raporlama
+              Modüler çalışma alanları, işlem akışı, cari takip, proje kontrolü ve raporlama
               ekranları kurumsal kullanım için sadeleştirildi.
             </p>
           </div>
-          <div class="topbar-actions">
-            <button class="ghost-btn" id="seedBtn" type="button">Demo verisini yenile</button>
-            <button class="primary-btn" id="exportBtn" type="button">JSON indir</button>
-            <button class="ghost-btn" id="excelBtn" type="button">Excel</button>
-            <button class="ghost-btn" id="pdfBtn" type="button">PDF</button>
-            <button class="ghost-btn" id="guideBtn" type="button">Rehber</button>
-            <button class="ghost-btn" id="printBtn" type="button">Yazdır</button>
-            <button class="ghost-btn" id="logoutBtn" type="button">Çıkış</button>
-          </div>
         </header>
-
-        <section class="metrics" id="metrics"></section>
         <section id="content" class="content"></section>
       </main>
     </div>
