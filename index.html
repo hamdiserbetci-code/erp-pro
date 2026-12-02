@@ -9,7 +9,7 @@
   <style>
       .table-search-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
       .table-search-toolbar label { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; }
-      .table-search-toolbar input { min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; }
+      .table-search-toolbar input, .table-sort-select { min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; }
       .table-search-toolbar span { margin-left: auto; align-self: center; color: var(--muted); font-size: .8rem; }
       @media screen { tr.table-search-excluded { display: none; } }
       @media print { .table-search-toolbar { display: none !important; } }
@@ -95,7 +95,47 @@
           }
           input.addEventListener("input", apply);
           reset.addEventListener("click", () => { input.value = ""; apply(); input.focus(); });
-          toolbar.append(label, reset, count);
+          const collator = new Intl.Collator("tr-TR", { numeric: true, sensitivity: "base" });
+          const headers = Array.from(table.tHead.rows[0].cells);
+          const sort = document.createElement("select");
+          sort.setAttribute("aria-label", "Tablo sıralaması");
+          sort.className = "table-sort-select";
+          sort.add(new Option("Varsayılan sıra", ""));
+          const eligible = headers.map((header, index) => {
+            const name = header.textContent.trim();
+            const values = rows.map(row => row.cells[index].textContent.trim());
+            if (!name || /^(seç|işlem|aksiyon)$/i.test(name) ||
+                rows.some(row => row.cells[index].querySelector("button,input,select,a"))) return null;
+            const date = value => {
+              const m = value.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+              if (m) return Number(m[3] + m[2] + m[1]);
+              if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return Number(value.replaceAll("-", ""));
+              return NaN;
+            };
+            const amount = value => {
+              const clean = value.replace(/\s/g, "").replace(/^(TRY|TL|₺)|(?:TRY|TL|₺)$/g, "");
+              if (!/^[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?$/.test(clean)) return NaN;
+              return Number(clean.replaceAll(".", "").replace(",", "."));
+            };
+            const parser = values.every(v => Number.isFinite(date(v))) ? date :
+              values.every(v => Number.isFinite(amount(v))) ? amount : null;
+            sort.add(new Option(name + " ↑", index + ":asc"));
+            sort.add(new Option(name + " ↓", index + ":desc"));
+            return { index, parser };
+          });
+          sort.addEventListener("change", () => {
+            const [column, direction] = sort.value.split(":");
+            const config = sort.value ? eligible[Number(column)] : null;
+            const ordered = rows.map((row, index) => ({row, index}));
+            if (config) ordered.sort((a, b) => {
+              const av = a.row.cells[config.index].textContent.trim();
+              const bv = b.row.cells[config.index].textContent.trim();
+              const result = config.parser ? config.parser(av) - config.parser(bv) : collator.compare(av, bv);
+              return (direction === "desc" ? -result : result) || a.index - b.index;
+            });
+            for (const item of ordered) table.tBodies[0].append(item.row);
+          });
+          toolbar.append(label, reset, sort, count);
           wrap.before(toolbar);
           apply();
         }
