@@ -6,6 +6,14 @@
     <title>Atlas ERP</title>
     <link rel="stylesheet" href="./styles.css?v=ui-revamp-step2-20261202" />
     <script type="module" defer src="./app.js?v=card-report-20260503b"></script>
+  <style>
+      .table-search-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
+      .table-search-toolbar label { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; }
+      .table-search-toolbar input { min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; }
+      .table-search-toolbar span { margin-left: auto; align-self: center; color: var(--muted); font-size: .8rem; }
+      @media screen { tr.table-search-excluded { display: none; } }
+      @media print { .table-search-toolbar { display: none !important; } }
+    </style>
   </head>
   <body>
     <div class="app-shell">
@@ -43,5 +51,58 @@
     </div>
     <section id="auth-screen" class="auth-screen hidden"></section>
     <aside id="workspace-drawer" class="workspace-drawer hidden" aria-hidden="true"></aside>
+  
+    <script type="module">
+      // View-only search for simple transaction tables; never changes ERP state.
+      const content = document.getElementById("content");
+      const normalize = value => String(value).toLocaleLowerCase("tr-TR").normalize("NFC");
+      function enhanceTables() {
+        for (const wrap of content.querySelectorAll(".table-wrap")) {
+          if (wrap.dataset.searchReady || wrap.closest(".print-doc")) continue;
+          const table = wrap.querySelector(":scope > table");
+          if (!table || table.tBodies.length !== 1 || !table.tHead || table.tHead.rows.length !== 1) continue;
+          const rows = Array.from(table.tBodies[0].rows);
+          const columns = table.tHead.rows[0].cells.length;
+          if (rows.length < 2 || rows.some(row => row.cells.length !== columns ||
+            Array.from(row.cells).some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1))) continue;
+          wrap.dataset.searchReady = "true";
+          wrap.tabIndex = 0;
+          wrap.setAttribute("aria-label", "Kaydırılabilir işlem tablosu");
+          const toolbar = document.createElement("div");
+          toolbar.className = "table-search-toolbar";
+          const label = document.createElement("label");
+          label.textContent = "Tabloda ara";
+          const input = document.createElement("input");
+          input.type = "search";
+          input.placeholder = "Tarih, açıklama, tutar...";
+          input.autocomplete = "off";
+          label.append(input);
+          const count = document.createElement("span");
+          count.setAttribute("role", "status");
+          const reset = document.createElement("button");
+          reset.type = "button";
+          reset.className = "ghost-btn";
+          reset.textContent = "Temizle";
+          const original = rows.map(row => ({row, text: normalize(Array.from(row.cells).filter(cell => !cell.querySelector("button, input, select")).map(cell => cell.textContent).join(" ")), hidden: row.hidden}));
+          function apply() {
+            const query = normalize(input.value.trim());
+            let visible = 0;
+            for (const item of original) {
+              item.row.classList.toggle("table-search-excluded", !item.hidden && !item.text.includes(query));
+              if (!item.hidden && item.text.includes(query)) visible++;
+            }
+            count.textContent = visible + " / " + original.filter(item => !item.hidden).length + " kayıt";
+          }
+          input.addEventListener("input", apply);
+          reset.addEventListener("click", () => { input.value = ""; apply(); input.focus(); });
+          toolbar.append(label, reset, count);
+          wrap.before(toolbar);
+          apply();
+        }
+      }
+      new MutationObserver(enhanceTables).observe(content, {childList: true, subtree: true});
+      enhanceTables();
+    </script>
+
   </body>
 </html>
