@@ -13,7 +13,8 @@
           "workspace-picker.js",
           "workspace-switch.js",
           "database/*.js",
-          "workspace-preview.html"
+          "workspace-preview.html",
+          "hr-preview.html"
         ]
       }
     }
