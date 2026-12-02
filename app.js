@@ -1882,6 +1882,9 @@ function wireActions() {
         const diff=rows.length-live[k].length;
         lines.push(k+": "+live[k].length+" / "+rows.length+" / "+(diff>0?"+":"")+diff);
       }
+      const audit = auditBackupFinancialState(data.state);
+      lines.push("Mali kontrol bulgusu: "+audit.length);
+      warnings.push(...audit);
       if(data.state.company?.name!==live.company?.name) warnings.push("Firma adı farklı veya eksik.");
       if(data.state.company?.currency!==live.company?.currency) warnings.push("Para birimi farklı veya eksik.");
       output.textContent=(warnings.length?"Uyarılar mevcut.":"Yapısal karşılaştırma tamamlandı.")+"\n"+lines.join("\n")+"\n"+warnings.slice(0,30).join("\n")+"\nMuhasebe bütünlüğü doğrulanmadı; hiçbir kayıt değiştirilmedi.";
@@ -6536,6 +6539,45 @@ function renderReportsV2() {
       </section>
     </div>
   `;
+}
+
+function auditBackupFinancialState(snapshot) {
+  const issues=[];
+  const validRow=r=>r && typeof r==="object" && !Array.isArray(r);
+  const cents=v=>{
+    if(typeof v!=="number" && (typeof v!=="string" || !/^-?\d+(?:\.\d+)?$/.test(v))) return null;
+    const n=Number(v), c=Math.round(n*100);
+    return Number.isFinite(n)&&Number.isSafeInteger(c)?c:null;
+  };
+  const partners=new Set(snapshot.partners.filter(validRow).map(r=>String(r.id)));
+  for(const [key,field] of [["invoices","customerId"],["purchaseBills","supplierId"]]){
+    const seen=new Set();
+    for(const row of snapshot[key].filter(validRow)){
+      const label=key+" / "+String(row.number||row.id||"?");
+      if(!row[field] || !partners.has(String(row[field]))) issues.push(label+": cari bağlantısı eksik");
+      const number=String(row.number||"").trim().toLocaleUpperCase("tr-TR");
+      const identity=key==="purchaseBills"?String(row[field])+"|"+number:number;
+      if(!number) issues.push(label+": fatura numarası eksik");
+      else if(seen.has(identity)) issues.push(label+": mükerrer fatura numarası");
+      seen.add(identity);
+      for(const field of ["net","vat","total"]) if(cents(row[field])===null) issues.push(label+": geçersiz "+field);
+    }
+  }
+  for(const entry of snapshot.journalEntries.filter(validRow)){
+    const label="Fiş "+String(entry.reference||entry.id||"?");
+    if(!Array.isArray(entry.lines)||!entry.lines.length){issues.push(label+": fiş satırı eksik");continue;}
+    let debit=0,credit=0,valid=true;
+    for(const line of entry.lines){
+      if(!validRow(line)){valid=false;break;}
+      const d=cents(line.debit??0),c=cents(line.credit??0);
+      if(d===null||c===null||d<0||c<0){valid=false;break;}
+      debit+=d;credit+=c;
+    }
+    if(!valid||!Number.isSafeInteger(debit)||!Number.isSafeInteger(credit)) issues.push(label+": geçersiz borç/alacak");
+    else if(debit!==credit) issues.push(label+": borç/alacak farkı "+((debit-credit)/100).toFixed(2));
+    if(entry.partnerId&&!partners.has(String(entry.partnerId))) issues.push(label+": cari bağlantısı eksik");
+  }
+  return issues;
 }
 
 function renderSecurityCenter() {
