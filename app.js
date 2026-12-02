@@ -1329,6 +1329,15 @@ function addProject(payload) {
 }
 
 function addDocument(payload) {
+  if (payload.taxCompany) {
+    const company = payload.taxCompany, period = payload.taxPeriod, kind = payload.taxKind, stage = payload.taxStage;
+    if (!["BİNYAPI","ETM"].includes(company) || !/^\d{4}-(?:0[1-9]|1[0-2]|Q[1-4]|Y)$/.test(period) ||
+        !["KDV","KDV-2","MUHSGK","SGK primi","Geçici vergi","Kurumlar vergisi","Diğer"].includes(kind) ||
+        !["Beyanname","Tahakkuk","Ödeme"].includes(stage)) throw new Error("Firma, dönem veya yükümlülük bilgisi geçersiz.");
+    const reference = [company,period,kind,stage].join(" | ");
+    if (state.documents.some(d=>d.id!==payload.id && ["vergi","sgk"].includes(d.type) && d.relatedId===reference)) throw new Error("Bu yükümlülük görevi zaten kayıtlı.");
+    payload = {...payload, relatedId:reference, title:kind+" - "+stage, type:kind==="SGK primi"?"sgk":"vergi"};
+  }
   upsertById(state.documents, {
     id: payload.id || uid("doc"),
     createdAt: payload.createdAt || todayISO(),
@@ -3053,9 +3062,10 @@ function renderTaxCenter() {
     <h3 class="section-title">Yeni yükümlülük görevi</h3>
     <form class="form-grid three" data-form="document">
       <input type="hidden" name="relatedType" value="internal">
-      <div class="field"><label>Görev başlığı (vergi türü, dönem, işlem)</label><input name="title" required placeholder="Örn. KDV 2026/11 beyanname" list="tax-task-types"><datalist id="tax-task-types">${types.flatMap(t=>["Beyanname","Tahakkuk","Ödeme"].map(stage=>`<option value="${esc(t+" - "+stage)}"></option>`)).join("")}</datalist></div>
-      <div class="field"><label>Kategori</label><select name="type"><option value="vergi">Vergi</option><option value="sgk">SGK</option></select></div>
-      <div class="field"><label>Dönem / firma referansı</label><input name="relatedId" required placeholder="2026/11"></div>
+      <div class="field"><label>Firma</label><select name="taxCompany" required><option value="BİNYAPI">BİNYAPI</option><option value="ETM">ETM</option></select></div>
+      <div class="field"><label>Dönem</label><input name="taxPeriod" required placeholder="2026-11 / 2026-Q4 / 2026-Y" pattern="[0-9]{4}-(0[1-9]|1[0-2]|Q[1-4]|Y)"></div>
+      <div class="field"><label>Yükümlülük</label><select name="taxKind">${types.map(t=>`<option>${esc(t)}</option>`).join("")}</select></div>
+      <div class="field"><label>Aşama</label><select name="taxStage"><option>Beyanname</option><option>Tahakkuk</option><option>Ödeme</option></select></div>
       <div class="field"><label>Son tarih (doğrulanmış)</label><input type="date" name="dueDate" required></div>
       <div class="field"><label>Sorumlu</label><input name="owner" required value="Muhasebe"></div>
       <div class="field"><label>Durum</label><select name="status"><option value="bekliyor">Bekliyor</option><option value="islemde">İşlemde</option><option value="tamam">Tamam</option></select></div>
