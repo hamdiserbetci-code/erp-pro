@@ -12,7 +12,8 @@
       .table-search-toolbar input, .table-sort-select { min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; }
       .table-search-toolbar span { margin-left: auto; align-self: center; color: var(--muted); font-size: .8rem; }
       @media screen { tr.table-search-excluded { display: none; } }
-      @media print { .table-search-toolbar { display: none !important; } }
+       .table-search-summary { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; font-variant-numeric: tabular-nums; font-weight: 600; }
+      @media print { .table-search-toolbar, .table-search-summary { display: none !important; } }
     </style>
   </head>
   <body>
@@ -84,6 +85,41 @@
           reset.className = "ghost-btn";
           reset.textContent = "Temizle";
           const original = rows.map(row => ({row, text: normalize(Array.from(row.cells).filter(cell => !cell.querySelector("button, input, select")).map(cell => cell.textContent).join(" ")), hidden: row.hidden}));
+          const summary = document.createElement("div");
+          summary.className = "table-search-summary";
+          const names = Array.from(table.tHead.rows[0].cells, cell => cell.textContent.trim());
+          const debit = names.indexOf("Borç"), credit = names.indexOf("Alacak");
+          const direction = names.indexOf("Yön"), total = names.indexOf("Tutar");
+          const parseTL = value => {
+            const match = value.trim().match(/^([+-]?)\s*(?:₺\s*([\d.,]+)|([\d.,]+)\s*(?:₺|TL|TRY))$/);
+            if (!match) return null;
+            const digits = match[2] || match[3];
+            if (!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(digits)) return null;
+            const cents = Math.round(Number(digits.replaceAll(".", "").replace(",", ".")) * 100);
+            return Number.isSafeInteger(cents) ? (match[1] === "-" ? -cents : cents) : null;
+          };
+          const mode = debit >= 0 && credit >= 0 ? "cari" :
+            direction >= 0 && total >= 0 && rows.every(row => ["Tahsilat","Ödeme"].includes(row.cells[direction].textContent.trim())) ? "kasa" :
+            direction >= 0 && total >= 0 && rows.every(row => ["Giriş","Çıkış"].includes(row.cells[direction].textContent.trim())) ? "banka" : null;
+          const values = mode ? original.map(item => {
+            const cells = item.row.cells;
+            if (mode === "cari") return [parseTL(cells[debit].textContent), parseTL(cells[credit].textContent)];
+            const amount = parseTL(cells[total].textContent);
+            const incoming = ["Tahsilat","Giriş"].includes(cells[direction].textContent.trim());
+            return amount === null ? [null,null] : incoming ? [amount,0] : [0,amount];
+          }) : [];
+          const validSummary = mode && values.every(pair => pair.every(v => v !== null && v >= 0)) &&
+            Number.isSafeInteger(values.reduce((sum,pair) => sum + pair[0] + pair[1],0));
+          const formatTL = cents => new Intl.NumberFormat("tr-TR",{style:"currency",currency:"TRY"}).format(cents/100);
+          function updateSummary(query) {
+            if (!validSummary) return;
+            let left = 0, right = 0;
+            original.forEach((item,index) => {
+              if (!item.hidden && item.text.includes(query)) { left += values[index][0]; right += values[index][1]; }
+            });
+            const labels = mode === "cari" ? ["Borç","Alacak"] : mode === "kasa" ? ["Tahsilat","Ödeme"] : ["Giriş","Çıkış"];
+            summary.textContent = "Görünen hareketler · " + labels[0] + ": " + formatTL(left) + " | " + labels[1] + ": " + formatTL(right) + " | Net fark: " + formatTL(left-right);
+          }
           function apply() {
             const query = normalize(input.value.trim());
             let visible = 0;
@@ -92,6 +128,7 @@
               if (!item.hidden && item.text.includes(query)) visible++;
             }
             count.textContent = visible + " / " + original.filter(item => !item.hidden).length + " kayıt";
+            updateSummary(query);
           }
           input.addEventListener("input", apply);
           reset.addEventListener("click", () => { input.value = ""; apply(); input.focus(); });
@@ -137,6 +174,7 @@
           });
           toolbar.append(label, reset, sort, count);
           wrap.before(toolbar);
+          if (validSummary) wrap.after(summary);
           apply();
         }
       }
