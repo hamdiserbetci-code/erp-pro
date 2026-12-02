@@ -17,9 +17,9 @@ Branch: `ui-revamp-step1`. Status: **not cleared for production**.
 
 ## Validation
 
-Baseline: 63 passing tests. Safety tests exercise the real request handler with synthetic temporary SQLite data and mocked HTTP streams, without connecting to any production database. Coverage includes full snapshot round trips, concurrent stale writes, read-only roles, malformed bodies, cross-origin rejection, preservation of demo-like IDs, CSV injection, and corrupt JSON preservation.
+Baseline: 63 passing tests; after the safety package: 67 passing tests locally and in GitHub CI. Existing PostgreSQL isolation, runtime-store, identity and authentication integration jobs also passed in GitHub CI. Safety tests exercise the real request handler with synthetic temporary SQLite data and mocked HTTP streams, without connecting to any production database. Coverage includes full snapshot round trips, concurrent stale writes, read-only roles, malformed bodies, cross-origin rejection, preservation of demo-like IDs, CSV injection, and corrupt JSON preservation.
 
-The host blocks loopback TCP connections (`EACCES`). The isolated server started successfully, but the browser could not reach it (`ERR_CONNECTION_TIMED_OUT`). Browser validation has **not** passed. Git clone also failed because the host could not resolve github.com; source reads and branch commits use the connected GitHub API.
+The host blocks loopback TCP connections (`EACCES`). The isolated server started successfully, but the browser could not reach it (`ERR_CONNECTION_TIMED_OUT`). Browser validation has **not** passed locally. A separate GitHub browser workflow now runs synthetic login, all existing module navigation, navigation snapshot preservation, backup access and JSON export checks with screenshots; its result must be reviewed separately. Git clone also failed because the host could not resolve github.com; source reads and branch commits use the connected GitHub API.
 
 ## Remaining release gates
 

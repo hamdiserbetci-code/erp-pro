@@ -1959,7 +1959,6 @@ function wireActions() {
     state.activeTab = button.dataset.tab;
     const group = navGroups.find((item) => item.items.includes(state.activeTab));
     if (group) workspaceUi.openNavGroups[group.label] = true;
-    await persistState();
     render();
   });
 

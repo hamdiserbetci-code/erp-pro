@@ -15,3 +15,6 @@ server.job.log
 .env.*
 
 .vercel
+
+# browser test artifacts
+test-results/
