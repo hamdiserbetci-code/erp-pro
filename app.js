@@ -7,6 +7,7 @@ const demoProjectCodes = new Set(["REN-2026-04"]);
 const demoReferences = new Set(["SF-0001", "AF-0001", "HAVALE-001", "EFT-002"]);
 
 const navItems = [
+  { id: "control", label: "Kontrol Merkezi", hint: "Günlük vade takibi" },
   { id: "finance", label: "Kasa", hint: "Tahsilat / ödeme" },
   { id: "warehouse", label: "Stok", hint: "Depo ve malzeme" },
   { id: "bank", label: "Banka", hint: "Hareket ve hesap" },
@@ -25,7 +26,7 @@ const navItems = [
 ];
 
 const navGroups = [
-  { label: "Yönetim", items: ["reports", "pnl"] },
+  { label: "Yönetim", items: ["control", "reports", "pnl"] },
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
   { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
@@ -2794,7 +2795,7 @@ function renderNav() {
       if (!groupItems.length) return "";
       const key = group.label;
       const hasActive = groupItems.some((item) => item.id === state.activeTab);
-      const isOpen = workspaceUi.openNavGroups[key] ?? false;
+      const isOpen = workspaceUi.openNavGroups[key] ?? hasActive;
       return `
         <section class="nav-group ${isOpen ? "open" : ""}">
           <button type="button" class="nav-group-toggle ${group.nested ? "nav-parent-title" : ""}" data-nav-group="${esc(key)}" aria-expanded="${isOpen ? "true" : "false"}">
@@ -2860,6 +2861,7 @@ function workspaceMeta(tab) {
 }
 
 function decorateWorkspace(tab, html) {
+  if (tab === "control") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
   const meta = workspaceMeta(tab);
   return `
     <section class="workspace-shell">
@@ -2970,7 +2972,42 @@ function renderMetrics() {
   metricsNode.innerHTML = "";
 }
 
+function renderControlCenter() {
+  const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const end = addDays(today, 7);
+  const plans = state.paymentPlans.filter(p => ["receivable","payable"].includes(p.direction) && planOpenAmount(p) > 0);
+  const dated = plans.filter(p => /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate || ""));
+  const overdue = dated.filter(p => p.dueDate < today);
+  const upcoming = dated.filter(p => p.dueDate >= today && p.dueDate <= end);
+  const undated = plans.length - dated.length;
+  const sum = (list, direction) => list.filter(p => p.direction === direction).reduce((n,p) => n + planOpenAmount(p),0);
+  const metrics = [
+    ["Geciken tahsilat",sum(overdue,"receivable")],
+    ["Geciken ödeme",sum(overdue,"payable")],
+    ["Bugün + 7 gün tahsilat",sum(upcoming,"receivable")],
+    ["Bugün + 7 gün ödeme",sum(upcoming,"payable")]
+  ];
+  const due = [...overdue,...upcoming].sort((a,b) => a.dueDate.localeCompare(b.dueDate));
+  return `
+    <section class="panel" style="padding:16px">
+      <div class="section-label">Mali İşler</div>
+      <h2 class="section-title">Kontrol Merkezi</h2>
+      <p class="section-subtitle">${esc(today)} · Açık ödeme planları · Türkiye saati</p>
+      <div class="report-summary-grid">
+        ${metrics.map(([label,value]) => `<article><span>${esc(label)}</span><strong>${esc(money(value))}</strong></article>`).join("")}
+        <article><span>Vadesi geciken plan</span><strong>${overdue.length}</strong></article>
+        <article><span>Vadesi eksik / biçimi geçersiz plan</span><strong>${undated}</strong></article>
+      </div>
+      <h3 class="section-title">Öncelikli vadeler</h3>
+      <p class="section-subtitle">Gecikmiş ve bugün dahil önümüzdeki 7 gün içindeki açık planlar. Tutarlar gerçekleşmiş nakit hareketi değildir.</p>
+      <div class="table-wrap"><table><thead><tr><th>Vade</th><th>Plan</th><th>Cari</th><th>Yön</th><th>Açık tutar</th><th>Durum</th></tr></thead><tbody>
+      ${due.length ? due.map(p => `<tr><td>${esc(p.dueDate)}</td><td>${esc(p.title || "-")}</td><td>${esc(p.partnerName || "-")}</td><td>${p.direction === "receivable" ? "Tahsilat" : "Ödeme"}</td><td>${esc(money(planOpenAmount(p)))}</td><td>${p.dueDate < today ? "Gecikmiş" : p.dueDate === today ? "Bugün" : "Yaklaşıyor"}</td></tr>`).join("") : '<tr><td colspan="6">Bu aralıkta açık vade yok.</td></tr>'}
+      </tbody></table></div>
+    </section>`;
+}
+
 function renderTab(tab) {
+  if (tab === "control") return renderControlCenter();
   const enterpriseModule = renderEnterpriseModule(tab);
   if (enterpriseModule) return enterpriseModule;
 
