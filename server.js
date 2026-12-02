@@ -84,7 +84,26 @@ async function getWorkspaceHandler(){
   }
   return workspaceHandlerPromise;
 }
+let authHandlerPromise;
+async function getAuthHandler(){
+ if(!authHandlerPromise)authHandlerPromise=(async()=>{
+  if(!process.env.AUTH_DATABASE_URL)throw new Error("Auth database missing");
+  const [{Pool},{createAuthStore},{createAuthHttpHandler}]=await Promise.all([import("pg"),import("./database/auth-store.js"),import("./database/auth-http.js")]);
+  const pool=new Pool({connectionString:process.env.AUTH_DATABASE_URL,max:2,connectionTimeoutMillis:5000});
+  pool.on("error",()=>console.error("Auth database connection error"));
+  return createAuthHttpHandler(createAuthStore(pool),{allowLogin:async()=>{
+   const {rows:[row]}=await pool.query("INSERT INTO erp_private.login_limits(bucket,window_start,attempts) VALUES ('global',now(),1) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN login_limits.window_start<now()-interval '1 minute' THEN 1 ELSE least(login_limits.attempts+1,61) END,window_start=CASE WHEN login_limits.window_start<now()-interval '1 minute' THEN now() ELSE login_limits.window_start END RETURNING attempts");
+   return row.attempts<=60;
+  }});
+ })().catch(error=>{authHandlerPromise=undefined;throw error;});
+ return authHandlerPromise;
+}
 async function handleRequest(req, res) {
+  if((req.url||"").startsWith("/api/workspace-auth/")){
+    if(process.env.ERP_WORKSPACE_API!=="1")return sendJson(res,404,{error:"Workspace API disabled"});
+    try{if(await (await getAuthHandler())(req,res))return;return sendJson(res,404,{error:"Unknown auth endpoint"});}
+    catch{if(!res.headersSent)return sendJson(res,503,{error:"Authentication unavailable"});res.end();return;}
+  }
   if(/^\/api\/workspaces(?:\/|\?|$)/.test(req.url||"")){
     if(process.env.ERP_WORKSPACE_API!=="1") return sendJson(res,404,{error:"Workspace API disabled"});
     try{
