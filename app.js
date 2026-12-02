@@ -2972,9 +2972,39 @@ function renderMetrics() {
   metricsNode.innerHTML = "";
 }
 
+function renderControlCalendar(today, plans) {
+  const validDate = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
+    const date = new Date(value + "T00:00:00Z");
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
+  };
+  const events = [
+    ...plans.map(p => ({date:p.dueDate,title:p.title || "-",kind:p.direction === "receivable" ? "Tahsilat" : "Ödeme",owner:p.partnerName || "-",amount:money(planOpenAmount(p))})),
+    ...state.documents.filter(d => d.status !== "tamam").map(d => ({date:d.dueDate,title:d.title || "-",kind:"Evrak",owner:d.owner || "-",amount:"—"}))
+  ];
+  const buckets = [
+    {label:"Gecikmiş",match:n=>n<0},
+    {label:"Bugün",match:n=>n===0},
+    {label:"1–5 gün",match:n=>n>=1&&n<=5},
+    {label:"6–7 gün",match:n=>n>=6&&n<=7},
+    {label:"8–30 gün",match:n=>n>=8&&n<=30}
+  ];
+  const dated = events.filter(e=>validDate(e.date)).map(e=>({...e,days:Math.round((Date.parse(e.date)-Date.parse(today))/86400000)})).sort((a,b)=>a.days-b.days);
+  return `<section class="panel" style="padding:16px;margin-top:14px">
+    <div class="section-label">İş takvimi</div>
+    <h3 class="section-title">Vade ve evrak hatırlatmaları</h3>
+    <p class="section-subtitle">Açık ödeme planları ve tamamlanmamış evraklar. Uyarılar ekran açıldığında hesaplanır; otomatik bildirim gönderilmez.</p>
+    <div class="report-summary-grid">${buckets.map(b=>`<article><span>${esc(b.label)}</span><strong>${dated.filter(e=>b.match(e.days)).length}</strong></article>`).join("")}<article><span>Geçersiz / eksik tarih</span><strong>${events.length-dated.length}</strong></article></div>
+    ${buckets.map(b=>{
+      const list=dated.filter(e=>b.match(e.days));
+      return `<details ${b.label==="Gecikmiş"||b.label==="Bugün"?"open":""} style="margin:10px 0"><summary style="cursor:pointer;font-weight:700">${esc(b.label)} · ${list.length} kayıt</summary><div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Tarih</th><th>İş</th><th>Tür</th><th>Cari / sorumlu</th><th>Açık tutar</th></tr></thead><tbody>${list.length?list.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.title)}</td><td>${esc(e.kind)}</td><td>${esc(e.owner)}</td><td>${esc(e.amount)}</td></tr>`).join(""):'<tr><td colspan="5">Kayıt yok.</td></tr>'}</tbody></table></div></details>`;
+    }).join("")}
+  </section>`;
+}
+
 function renderControlCenter() {
   const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-  const end = addDays(today, 7);
+  const end = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0,10);
   const plans = state.paymentPlans.filter(p => ["receivable","payable"].includes(p.direction) && planOpenAmount(p) > 0);
   const dated = plans.filter(p => /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate || ""));
   const overdue = dated.filter(p => p.dueDate < today);
@@ -3003,7 +3033,7 @@ function renderControlCenter() {
       <div class="table-wrap"><table><thead><tr><th>Vade</th><th>Plan</th><th>Cari</th><th>Yön</th><th>Açık tutar</th><th>Durum</th></tr></thead><tbody>
       ${due.length ? due.map(p => `<tr><td>${esc(p.dueDate)}</td><td>${esc(p.title || "-")}</td><td>${esc(p.partnerName || "-")}</td><td>${p.direction === "receivable" ? "Tahsilat" : "Ödeme"}</td><td>${esc(money(planOpenAmount(p)))}</td><td>${p.dueDate < today ? "Gecikmiş" : p.dueDate === today ? "Bugün" : "Yaklaşıyor"}</td></tr>`).join("") : '<tr><td colspan="6">Bu aralıkta açık vade yok.</td></tr>'}
       </tbody></table></div>
-    </section>`;
+    </section>${renderControlCalendar(today, plans)}`;
 }
 
 function renderTab(tab) {
