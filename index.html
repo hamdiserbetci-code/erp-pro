@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Atlas ERP</title>
     <link rel="stylesheet" href="./styles.css?v=ui-revamp-step2-20261202" />
-    <script type="module" defer src="./app.js?v=card-report-20260503b"></script>
+    <script type="module" defer src="./app.js?v=control-tax-20261202"></script>
   <style>
       .table-search-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
       .table-search-toolbar label { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; }
@@ -147,6 +147,8 @@
               const m = value.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
               if (m) return Number(m[3] + m[2] + m[1]);
               if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return Number(value.replaceAll("-", ""));
+              const tr = value.toLocaleLowerCase("tr-TR").match(/^(\d{1,2})\s+(oca|şub|mar|nis|may|haz|tem|ağu|eyl|eki|kas|ara)\.?\s+(\d{4})$/);
+              if (tr) return Number(tr[3])*10000 + (["oca","şub","mar","nis","may","haz","tem","ağu","eyl","eki","kas","ara"].indexOf(tr[2])+1)*100 + Number(tr[1]);
               return NaN;
             };
             const amount = value => {
