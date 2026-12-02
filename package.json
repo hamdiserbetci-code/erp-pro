@@ -5,6 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "node server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test database/*.test.js",
+    "db:import": "node database/import-snapshot.js"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
   }
 }
