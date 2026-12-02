@@ -1,3 +1,4 @@
+import {renderManagement,wireManagement,managementSheets,resetManagementModule} from "./management-module.js";
 import {createFirmSession} from "./firm-session.js";
 import {buildXlsx} from "./xlsx-export.js";
 import {renderHrModule,wireHrModule,hrExport,hrWorkbookSheets,resetHrModule} from "./hr-module.js";
@@ -10,6 +11,7 @@ const demoProjectCodes = new Set(["REN-2026-04"]);
 const demoReferences = new Set(["SF-0001", "AF-0001", "HAVALE-001", "EFT-002"]);
 
 const navItems = [
+  {id:"management",label:"Mali Denetim",hint:"Birlesik mali kontrol ve mizan"},
   {id:"hr",label:"Personel ve Bordro",hint:"Personel, puantaj, iscilik"},
   { id: "tax", label: "Vergi / SGK", hint: "Beyan ve ödeme takibi" },
   { id: "control", label: "Kontrol Merkezi", hint: "Günlük vade takibi" },
@@ -32,7 +34,7 @@ const navItems = [
 ];
 
 const navGroups = [
-  { label: "Yönetim", items: ["control", "tax", "reports", "pnl"] },
+  { label: "Yönetim", items: ["control", "tax", "reports", "management", "pnl"] },
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
   { label: "Operasyon", items: ["hr", "warehouse", "projects", "documents", "delivery", "progress"] },
@@ -108,12 +110,14 @@ const workspaceUi = {
 };
 
 wireActions();
+wireManagement({refresh:render,notify:flash});
 wireHrModule({getState:()=>state,getRole:()=>currentUser?.user?.role,save:persistState,refresh:render,notify:flash});
 void bootstrap().catch(() => {
   flash("Sunucu verileri okunamadı. Veri güvenliği için kayıt durduruldu; bağlantıyı kontrol edip sayfayı yenileyin.", true);
 });
 
 async function bootstrap() {
+  resetManagementModule();resetHrModule();
   await firmSession.initialize();
   currentUser = await fetchMe();
   if (!currentUser?.authenticated) {
@@ -309,6 +313,7 @@ async function login(username, password) {
 }
 
 async function logout() {
+  resetManagementModule();resetHrModule();
   if(firmSession.enabled)return firmSession.logout();
   await fetch("/api/logout", { method: "POST" });
 }
@@ -2418,6 +2423,7 @@ function downloadTextFile(filename, content, mimeType) {
 }
 
 function buildExcelExport() {
+  if(state.activeTab==="management"){const {sheets}=managementSheets(state,{today:todayISO(),chart:accountCatalog});return {filename:"mali-denetim.xlsx",headers:sheets[0].headers,rows:sheets[0].rows};}
   if(state.activeTab==="hr")return hrExport(state);
   const stamp = todayISO().replaceAll("-", "");
   switch (state.activeTab) {
@@ -2763,7 +2769,7 @@ function exportExcel(cardOnly = false) {
     flash("Excel çıktısı için önce bir kart seçin.", true);
     return;
   }
-  const sheets = state.activeTab === "hr" ? hrWorkbookSheets(state) : [{name:"Rapor",headers:exportData.headers,rows:exportData.rows}];
+  const sheets = state.activeTab === "management" ? managementSheets(state,{today:todayISO(),chart:accountCatalog}).sheets : state.activeTab === "hr" ? hrWorkbookSheets(state) : [{name:"Rapor",headers:exportData.headers,rows:exportData.rows}];
   const workbook = buildXlsx(sheets);
   downloadTextFile(exportData.filename.replace(/\.csv$/i,".xlsx"), workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   flash("Excel dosyasi indirildi.");
@@ -2955,7 +2961,7 @@ document.addEventListener("input",event=>{if(event.target.closest("form[data-hr-
 document.addEventListener("change",async event=>{
   if(!event.target.matches("[data-firm-switch]"))return;
   const select=event.target;select.disabled=true;
-  try {await saveQueue;const next=await firmSession.select(select.value);state=normalizeState({...clone(baseState),...next.state});currentUser.user.role=next.role;workspaceUi.selectedByTab={};workspaceUi.editingByTab={};resetHrModule();render();}
+  try {await saveQueue;const next=await firmSession.select(select.value);state=normalizeState({...clone(baseState),...next.state});currentUser.user.role=next.role;workspaceUi.selectedByTab={};workspaceUi.editingByTab={};resetHrModule();resetManagementModule();render();}
   catch(error){select.value=firmSession.activeId;flash(error.message,true);}
   finally{select.disabled=false;}
 });
@@ -2982,7 +2988,7 @@ function workspaceMeta(tab) {
 }
 
 function decorateWorkspace(tab, html) {
-  if (tab === "control" || tab === "tax" || tab === "security" || tab === "hr") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
+  if (tab === "control" || tab === "tax" || tab === "security" || tab === "hr" || tab === "management") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
   const meta = workspaceMeta(tab);
   return `
     <section class="workspace-shell">
@@ -3241,6 +3247,7 @@ function renderControlCenter() {
 }
 
 function renderTab(tab) {
+  if(tab==="management")return renderManagement(state,{today:todayISO(),chart:accountCatalog});
   if (tab === "hr") return renderHrModule(state,currentUser?.user?.role);
   if (tab === "control") return renderControlCenter();
   if (tab === "tax") return renderTaxCenter();
@@ -6831,7 +6838,7 @@ function getPrintableSectionForExport() {
   if(!existing || state.activeTab==="hr"){
     const data=buildExcelExport();
     if(data){
-      const sheets=state.activeTab==="hr"?hrWorkbookSheets(state):[{name:navItems.find(n=>n.id===state.activeTab)?.label||"Rapor",headers:data.headers,rows:data.rows}];
+      const sheets=state.activeTab==="management"?managementSheets(state,{today:todayISO(),chart:accountCatalog}).sheets:state.activeTab==="hr"?hrWorkbookSheets(state):[{name:navItems.find(n=>n.id===state.activeTab)?.label||"Rapor",headers:data.headers,rows:data.rows}];
       const html=sheets.map(sheet=>`<section><h2>${esc(sheet.name)}</h2><table><thead><tr>${sheet.headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${sheet.rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(typeof cell==="number"?cell.toLocaleString("tr-TR",{maximumFractionDigits:2}):cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`).join("");
       return {title:state.company.name,html};
     }

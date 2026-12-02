@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {managementInput,managementSheets,parseTrialBalanceCsv} from '../management-module.js';
+test('management adapter preserves missing cash opening balance',()=>{const {report}=managementSheets({paymentPlans:[],documents:[]},{today:'2026-12-03',period:'2026-12'});assert.equal(report.sections.finance.data.horizons[0].projectedCents,null);});
+test('commercial reports filter the selected period without inventing amounts',()=>{const input=managementInput({invoices:[{id:'a',customerId:'c',date:'2026-12-01',net:100,vat:20},{id:'b',customerId:'c',date:'2026-11-01',net:80,vat:16}],purchaseBills:[]},{period:'2026-12'});assert.equal(input.transactions.length,1);assert.equal(input.transactions[0].netCents,10000);});
+test('project report uses net journal movement and keeps payroll separate',()=>{const {report}=managementSheets({projects:[{id:'p',budgetCost:200}],journalEntries:[{projectId:'p',lines:[{accountId:'expense',debit:100,credit:20}]}],personnel:[],payroll:[]},{today:'2026-12-03',period:'2026-12',chart:[{id:'expense',type:'expense'}]});assert.equal(report.sections.projects.data.reports[0].costCents,8000);});
+test('trial balance import detects duplicate accounts and Turkish amounts',()=>{assert.equal(parseTrialBalanceCsv('code;debit;credit\n100;1.234,56;0')[0].debitCents,123456);assert.throws(()=>parseTrialBalanceCsv('code;debit;credit\n100;0;0\n100;0;0'));});

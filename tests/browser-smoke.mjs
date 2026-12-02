@@ -61,6 +61,18 @@ try {
     const printWindow=page.waitForEvent('popup');await page.locator('[data-system-action="pdf"]').click();const report=await printWindow;await report.waitForLoadState();assert.match(await report.locator('body').innerText(),/Synthetic Employee/);await report.pdf({path:'test-results/payroll.pdf',format:'A4',landscape:true});await report.close();
     results.push({tab:'hr',status:'personnel, attendance, payroll import and CSV export persisted across reload'});
   }
+  if(tabs.includes('management')){
+    const auditButton=page.locator('#nav button[data-tab="management"]');
+    const group=auditButton.locator('xpath=ancestor::section[contains(@class,"nav-group")]').locator('[data-nav-group]');
+    if(await group.getAttribute('aria-expanded')==='false')await group.click();await auditButton.click();
+    const before=await (await context.request.get(base+'/api/state')).json();
+    await page.locator('[data-management-mizan]').setInputFiles({name:'synthetic-trial-balance.csv',mimeType:'text/csv',buffer:Buffer.from('code;debit;credit\n100;100,00;0\n131;50,00;0\n320;0;150,00\n')});
+    await page.getByText('RELATED_PARTY_REVIEW',{exact:true}).waitFor();
+    assert.deepEqual(await (await context.request.get(base+'/api/state')).json(),before,'Audit imports must not change accounting records');
+    const downloaded=page.waitForEvent('download');await page.locator('[data-system-action="excel"]').click();await (await downloaded).saveAs('test-results/audit.xlsx');
+    const popup=page.waitForEvent('popup');await page.locator('[data-system-action="pdf"]').click();const report=await popup;await report.waitForLoadState();assert.match(await report.locator('body').innerText(),/RELATED_PARTY_REVIEW/);await report.pdf({path:'test-results/audit.pdf',format:'A4',landscape:true});await report.close();
+    results.push({tab:'management',status:'trial balance import, related-party findings and native report exports verified without changing accounting records'});
+  }
   await page.screenshot({path:'test-results/desktop.png',fullPage:true});
   const backup=await context.request.get(base+'/api/backup');assert.equal(backup.status(),200);assert.equal((await backup.json()).format,'atlas-erp-state-backup');
   const usersButton=page.locator('#nav button[data-tab="users"]');

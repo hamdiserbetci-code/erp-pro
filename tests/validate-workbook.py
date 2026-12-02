@@ -12,3 +12,11 @@ with zipfile.ZipFile('test-results/payroll.xlsx') as workbook:
 with open('test-results/payroll.pdf', 'rb') as pdf:
     assert pdf.read(5) == b'%PDF-'
 print('Native XLSX archive/XML and PDF signatures passed')
+with zipfile.ZipFile('test-results/audit.xlsx') as workbook:
+    assert workbook.testzip() is None
+    for name in workbook.namelist():
+        ET.fromstring(workbook.read(name))
+    assert any(b'RELATED_PARTY_REVIEW' in workbook.read(name) for name in workbook.namelist())
+with open('test-results/audit.pdf', 'rb') as pdf:
+    assert pdf.read(5) == b'%PDF-'
+print('Unified audit workbook and PDF passed')
