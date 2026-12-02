@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createWorkspaceSwitch} from "../workspace-switch.js";
+const initial={id:"etm",state:{company:"ETM"},revision:"1"};
+const good=async()=>({ok:true,json:async()=>({state:{company:"BINYAPI"},revision:"2"})});
+test("successful switch",async()=>{const c=createWorkspaceSwitch({token:"test",initial,fetcher:good});assert.equal((await c.select("binyapi")).id,"binyapi");});
+test("dirty state blocks switch",async()=>{const c=createWorkspaceSwitch({token:"test",initial,isDirty:()=>true,fetcher:()=>assert.fail()});await assert.rejects(c.select("binyapi"),/Unsaved/);assert.equal(c.current(),initial);});
+test("failed request preserves workspace",async()=>{const c=createWorkspaceSwitch({token:"test",initial,fetcher:async()=>({ok:false})});await assert.rejects(c.select("binyapi"));assert.equal(c.current(),initial);});
+test("invalid snapshot preserves workspace",async()=>{const c=createWorkspaceSwitch({token:"test",initial,fetcher:async()=>({ok:true,json:async()=>({state:[],revision:"1"})})});await assert.rejects(c.select("binyapi"));assert.equal(c.current(),initial);});
+test("concurrent switch rejected",async()=>{let release;const c=createWorkspaceSwitch({token:"test",initial,fetcher:()=>new Promise(r=>release=r)});const p=c.select("binyapi");await assert.rejects(c.select("other"),/progress/);release(await good());await p;});
+test("edits during fetch prevent switch",async()=>{let dirty=false;const c=createWorkspaceSwitch({token:"test",initial,isDirty:()=>dirty,fetcher:async()=>{dirty=true;return good();}});await assert.rejects(c.select("binyapi"),/Unsaved/);assert.equal(c.current(),initial);});
