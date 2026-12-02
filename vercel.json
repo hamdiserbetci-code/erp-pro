@@ -12,7 +12,8 @@
           "kullanim-rehberi.html",
           "workspace-picker.js",
           "workspace-switch.js",
-          "database/*.js"
+          "database/*.js",
+          "workspace-preview.html"
         ]
       }
     }
