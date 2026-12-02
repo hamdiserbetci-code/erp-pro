@@ -3072,6 +3072,22 @@ function renderTaxCenter() {
       <div class="field"><label>Not / resmi kaynak</label><input name="notes"></div>
       <button class="primary-btn" type="submit">Görev ekle</button>
     </form>
+    <h3 class="section-title">Firma / dönem kontrol matrisi</h3>
+    <p class="section-subtitle">Yalnızca yapılandırılmış görevler. Oluşturulmamış aşamalar yükümlülüğün zorunlu olduğu anlamına gelmez.</p>
+    ${["BİNYAPI","ETM"].map(company=>{
+      const structured=records.map(d=>({d,parts:(d.relatedId||"").split(" | ")})).filter(e=>e.parts.length===4&&e.parts[0]===company);
+      const periods=[...new Set(structured.map(e=>e.parts[1]))].sort().reverse();
+      return `<details open style="margin:12px 0"><summary style="font-weight:700;cursor:pointer">${esc(company)}</summary>${periods.length?periods.map(period=>{
+        const entries=structured.filter(e=>e.parts[1]===period);
+        const done=entries.filter(e=>e.d.status==="tamam").length;
+        return `<h4>${esc(period)} · ${done}/${entries.length} görev tamamlandı</h4><div class="table-wrap"><table><thead><tr><th>Yükümlülük</th><th>Beyanname</th><th>Tahakkuk</th><th>Ödeme</th></tr></thead><tbody>${types.map(kind=>`<tr><td>${esc(kind)}</td>${["Beyanname","Tahakkuk","Ödeme"].map(stage=>{
+          const matches=entries.filter(e=>e.parts[2]===kind&&e.parts[3]===stage);
+          const d=matches[0]?.d;
+          const status=matches.length>1?"Mükerrer":!d?"Oluşturulmadı":d.status==="tamam"?"Tamamlandı":d.dueDate&&d.dueDate<today?"Gecikmiş":d.status==="islemde"?"İşlemde":"Bekliyor";
+          return `<td>${esc(status)}${d&&d.dueDate?`<small style="display:block">${esc(d.dueDate)}</small>`:""}</td>`;
+        }).join("")}</tr>`).join("")}</tbody></table></div>`;
+      }).join(""):"<p>Henüz yapılandırılmış görev yok.</p>"}</details>`;
+    }).join("")}
     <h3 class="section-title">Yükümlülük listesi</h3><p class="section-subtitle">Mevcut görevleri düzenlemek ve tamamlamak için Evrak Takibi modülünü kullanın.</p>
     <div class="table-wrap"><table><thead><tr><th>Son tarih</th><th>Görev</th><th>Dönem / referans</th><th>Sorumlu</th><th>Durum</th></tr></thead><tbody>${records.slice().sort((a,b)=>(a.dueDate||"").localeCompare(b.dueDate||"")).map(d=>`<tr><td>${esc(d.dueDate||"-")}</td><td>${esc(d.title)}</td><td>${esc(d.relatedId||"-")}</td><td>${esc(d.owner||"-")}</td><td>${esc(d.status==="tamam"?"Tamamlandı":d.dueDate&&d.dueDate<today?"Gecikmiş":d.status==="islemde"?"İşlemde":"Bekliyor")}</td></tr>`).join("")||'<tr><td colspan="5">Henüz görev yok.</td></tr>'}</tbody></table></div></section>`;
 }
