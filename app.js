@@ -23,6 +23,7 @@ const navItems = [
   { id: "pnl", label: "Kar Zarar", hint: "Performans" },
   { id: "plans", label: "Ödeme Planı", hint: "Vadeler" },
   { id: "reports", label: "Raporlar", hint: "Filtreli çıktı" },
+  { id: "security", label: "Veri Güvenliği", hint: "Yedekleme ve doğrulama" },
   { id: "users", label: "Kullanıcılar", hint: "Yetki ve parola" },
 ];
 
@@ -31,7 +32,7 @@ const navGroups = [
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
   { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
-  { label: "Sistem", items: ["users"] },
+  { label: "Sistem", items: ["users", "security"] },
 ];
 
 const accountCatalog = [
@@ -1852,6 +1853,21 @@ function wireActions() {
   // Template selection only populates the draft; no record is created until submission.
   if (appActionsWired) return;
   appActionsWired = true;
+  document.addEventListener("change", async event => {
+    if (!event.target.matches("[data-backup-validate]") || currentUser?.user?.role !== "admin") return;
+    const input=event.target, file=input.files?.[0], output=document.getElementById("backup-validation-result");
+    if (!file || !output) return;
+    try {
+      if(file.size>50*1024*1024) throw new Error("Dosya 50 MB sınırını aşıyor.");
+      const data=JSON.parse(await file.text());
+      if(data?.format!=="atlas-erp-state-backup" || data.version!==1 || !data.state || typeof data.state!=="object" || Array.isArray(data.state)) throw new Error("Desteklenen yedek biçimi değil.");
+      const keys=Object.keys(baseState).filter(k=>Array.isArray(baseState[k]));
+      const invalid=keys.filter(k=>!Array.isArray(data.state[k]));
+      if(invalid.length) throw new Error("Eksik veya geçersiz kayıt listeleri: "+invalid.join(", "));
+      output.textContent="Biçim ön kontrolü başarılı. Muhasebe bütünlüğü henüz doğrulanmadı.\n"+keys.map(k=>k+": "+data.state[k].length).join("\n");
+    } catch(error) { output.textContent="Ön kontrol başarısız: "+error.message; }
+  });
+
   document.addEventListener("change", event => {
     const select = event.target.closest("[data-tax-template]");
     if (!select || state.activeTab !== "tax" || !select.value) return;
@@ -2818,7 +2834,7 @@ function render() {
 
 function renderNav() {
   const nav = document.getElementById("nav");
-  const visibleItems = navItems;
+  const visibleItems = navItems.filter(item => item.id !== "security" || currentUser?.user?.role === "admin");
   const byId = new Map(visibleItems.map((item) => [item.id, item]));
   nav.innerHTML = navGroups
     .map((group, index) => {
@@ -2892,7 +2908,7 @@ function workspaceMeta(tab) {
 }
 
 function decorateWorkspace(tab, html) {
-  if (tab === "control" || tab === "tax") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
+  if (tab === "control" || tab === "tax" || tab === "security") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
   const meta = workspaceMeta(tab);
   return `
     <section class="workspace-shell">
@@ -3153,6 +3169,7 @@ function renderControlCenter() {
 function renderTab(tab) {
   if (tab === "control") return renderControlCenter();
   if (tab === "tax") return renderTaxCenter();
+  if (tab === "security") return renderSecurityCenter();
   const enterpriseModule = renderEnterpriseModule(tab);
   if (enterpriseModule) return enterpriseModule;
 
@@ -6498,6 +6515,17 @@ function renderReportsV2() {
       </section>
     </div>
   `;
+}
+
+function renderSecurityCenter() {
+  if (currentUser?.user?.role !== "admin") return '<section class="panel">Yönetici yetkisi gerekli.</section>';
+  return `<section class="panel" style="padding:16px"><h2 class="section-title">Veri Güvenliği Merkezi</h2>
+  <p>ERP veri yedeği kullanıcı parolalarını ve oturumları içermez. Dosyayı güvenli bir konumda saklayın.</p>
+  <a class="workspace-action primary" href="/api/backup" download>Sunucu veri yedeğini indir</a>
+  <h3>Yedek dosyası ön kontrolü</h3><p>Dosya yalnızca tarayıcıda incelenir; sunucuya gönderilmez ve kayıtlar değiştirilmez.</p>
+  <label for="backup-file">JSON yedek dosyası</label><input id="backup-file" type="file" accept=".json,application/json" data-backup-validate>
+  <pre id="backup-validation-result" role="status" style="white-space:pre-wrap"></pre>
+  <p>Geri yükleme ve otomatik yedekleme henüz etkin değildir.</p></section>`;
 }
 
 function renderUsers() {
