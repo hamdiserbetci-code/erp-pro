@@ -56,3 +56,8 @@ jobs:
         env:
           TEST_ADMIN_URL: postgresql://postgres:ci-only-password@localhost:5432/erp_test
           IDENTITY_DATABASE_URL: postgresql://erp_ci_identity:ci-identity-only@localhost:5432/erp_test
+      - run: psql -v ON_ERROR_STOP=1 -c "CREATE ROLE erp_ci_auth LOGIN PASSWORD 'ci-auth-only' IN ROLE erp_auth_runtime;"
+      - run: node database/auth.integration.js
+        env:
+          TEST_ADMIN_URL: postgresql://postgres:ci-only-password@localhost:5432/erp_test
+          AUTH_DATABASE_URL: postgresql://erp_ci_auth:ci-auth-only@localhost:5432/erp_test
