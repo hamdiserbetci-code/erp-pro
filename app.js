@@ -1,5 +1,6 @@
+import {createFirmSession} from "./firm-session.js";
 import {buildXlsx} from "./xlsx-export.js";
-import {renderHrModule,wireHrModule,hrExport,hrWorkbookSheets} from "./hr-module.js";
+import {renderHrModule,wireHrModule,hrExport,hrWorkbookSheets,resetHrModule} from "./hr-module.js";
 const STORAGE_KEY = "atlas-construction-erp-v1";
 const API_URL = "/api/state";
 const REPORT_FILTER_KEY = "atlas-report-filters-v1";
@@ -93,6 +94,7 @@ let state = clone(baseState);
 let currentUser = null;
 let users = [];
 let appActionsWired = false;
+const firmSession=createFirmSession();
 let stateRevision = null;
 let saveQueue = Promise.resolve();
 const workspaceUi = {
@@ -112,6 +114,7 @@ void bootstrap().catch(() => {
 });
 
 async function bootstrap() {
+  await firmSession.initialize();
   currentUser = await fetchMe();
   if (!currentUser?.authenticated) {
     showAuthScreen();
@@ -125,12 +128,12 @@ async function bootstrap() {
 }
 
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 }
 
 function addDays(dateISO, days) {
-  const date = new Date(`${dateISO}T00:00:00`);
-  date.setDate(date.getDate() + days);
+  const date = new Date(`${dateISO}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 }
 
@@ -242,6 +245,7 @@ function removeDemoRecords(nextState) {
 }
 
 function persistState() {
+  firmSession.markDirty();
   const snapshot = JSON.stringify(state);
   const pending = saveQueue.then(() => saveSnapshot(snapshot));
   saveQueue = pending.catch(() => false);
@@ -250,6 +254,7 @@ function persistState() {
 
 async function saveSnapshot(snapshot) {
   try {
+    if(firmSession.enabled)return await firmSession.save(JSON.parse(snapshot));
     localStorage.setItem(STORAGE_KEY, snapshot);
     if (!stateRevision) throw new Error("Sunucu sürümü eksik");
     const response = await fetch(API_URL, {
@@ -271,6 +276,7 @@ async function saveSnapshot(snapshot) {
 }
 
 async function fetchState() {
+  if(firmSession.enabled)return firmSession.read();
   const response = await fetch(API_URL, {cache:"no-store"});
   if (!response.ok) throw new Error("State unavailable");
   const snapshot = await response.json();
@@ -280,6 +286,7 @@ async function fetchState() {
 }
 
 async function fetchMe() {
+  if(firmSession.enabled)return firmSession.me();
   try {
     const response = await fetch("/api/me");
     if (!response.ok) return { authenticated: false };
@@ -290,6 +297,7 @@ async function fetchMe() {
 }
 
 async function login(username, password) {
+  if(firmSession.enabled)return firmSession.login(username,password);
   const response = await fetch("/api/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -301,10 +309,12 @@ async function login(username, password) {
 }
 
 async function logout() {
+  if(firmSession.enabled)return firmSession.logout();
   await fetch("/api/logout", { method: "POST" });
 }
 
 async function fetchUsers() {
+  if(firmSession.enabled)return [];
   const response = await fetch("/api/users");
   if (!response.ok) return [];
   const body = await response.json();
@@ -2888,7 +2898,7 @@ function render() {
 
 function renderNav() {
   const nav = document.getElementById("nav");
-  const visibleItems = navItems.filter(item => (item.id !== "hr" || ["admin","accountant"].includes(currentUser?.user?.role))).filter(item => item.id !== "security" || currentUser?.user?.role === "admin");
+  const visibleItems = navItems.filter(item=>!firmSession.enabled || !["users","security"].includes(item.id)).filter(item => (item.id !== "hr" || ["admin","accountant"].includes(currentUser?.user?.role))).filter(item => item.id !== "security" || currentUser?.user?.role === "admin");
   const byId = new Map(visibleItems.map((item) => [item.id, item]));
   nav.innerHTML = navGroups
     .map((group, index) => {
@@ -2938,7 +2948,17 @@ function renderTopbarUser() {
   userBadge.innerHTML = currentUser?.user
     ? `<span class="pill">Aktif kullanıcı: ${esc(currentUser.user.display_name)} (${esc(currentUser.user.role)})</span>`
     : "";
+  if(firmSession.enabled)userBadge.innerHTML+=`<label>Firma <select data-firm-switch>${firmSession.workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===firmSession.activeId?"selected":""}>${esc(w.id)} (${esc(w.role)})</option>`).join("")}</select></label><button type="button" class="workspace-action" data-system-action="logout">Cikis</button>`;
 }
+
+document.addEventListener("input",event=>{if(event.target.closest("form[data-hr-form],form[data-form]:not([data-form=login]):not([data-form=report-filter])"))firmSession.markDirty();});
+document.addEventListener("change",async event=>{
+  if(!event.target.matches("[data-firm-switch]"))return;
+  const select=event.target;select.disabled=true;
+  try {await saveQueue;const next=await firmSession.select(select.value);state=normalizeState({...clone(baseState),...next.state});currentUser.user.role=next.role;workspaceUi.selectedByTab={};workspaceUi.editingByTab={};resetHrModule();render();}
+  catch(error){select.value=firmSession.activeId;flash(error.message,true);}
+  finally{select.disabled=false;}
+});
 
 function workspaceMeta(tab) {
   const map = {
@@ -6807,6 +6827,15 @@ function renderWholePageHtmlForExport() {
 }
 
 function getPrintableSectionForExport() {
+  const existing=document.querySelector(".print-doc");
+  if(!existing || state.activeTab==="hr"){
+    const data=buildExcelExport();
+    if(data){
+      const sheets=state.activeTab==="hr"?hrWorkbookSheets(state):[{name:navItems.find(n=>n.id===state.activeTab)?.label||"Rapor",headers:data.headers,rows:data.rows}];
+      const html=sheets.map(sheet=>`<section><h2>${esc(sheet.name)}</h2><table><thead><tr>${sheet.headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${sheet.rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(typeof cell==="number"?cell.toLocaleString("tr-TR",{maximumFractionDigits:2}):cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`).join("");
+      return {title:state.company.name,html};
+    }
+  }
   const map = {
     sales: "Satış Faturası PDF",
     delivery: "İrsaliye PDF",

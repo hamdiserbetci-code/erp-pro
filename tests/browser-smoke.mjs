@@ -1,3 +1,4 @@
+import {testWorkspaceUi} from "./workspace-smoke.mjs";
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdtemp, mkdir, writeFile} from 'node:fs/promises';
@@ -74,6 +75,7 @@ try {
   await page.screenshot({path:'test-results/mobile.png',fullPage:true});
   assert.deepEqual(errors,[],'Browser runtime errors');
   await writeFile('test-results/browser-results.json',JSON.stringify({status:'passed',modules:results,checks:['login','module rendering','navigation does not save','backup access','JSON download','desktop/mobile screenshots'],limits:['No live data','Not a full module acceptance test']},null,2));
+  const workspaceResult=await testWorkspaceUi(browser,base);await writeFile('test-results/workspace-results.json',JSON.stringify(workspaceResult,null,2));
   console.log('Browser smoke passed for '+results.length+' existing modules');
 } catch(error){
   await writeFile('test-results/browser-results.json',JSON.stringify({status:'failed',error:String(error),modules:results},null,2));

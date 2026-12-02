@@ -120,6 +120,7 @@ async function dispatchRequest(req, res) {
     if (origin.host !== req.headers.host) return sendJson(res, 403, {error:"Cross-origin request denied"});
   }
   const statePath = new URL(req.url || "/", "http://localhost").pathname;
+  if(statePath==="/api/runtime" && req.method==="GET")return sendJson(res,200,{workspaceUi:process.env.ERP_WORKSPACE_UI==="1" && process.env.ERP_WORKSPACE_API==="1"});
   res.erpStateResponse = statePath === "/api/state";
   if (["/api/state", "/api/bootstrap", "/api/reset"].includes(statePath)) {
     try {
@@ -1045,7 +1046,7 @@ function resolveStatic(pathname) {
   if (pathname === "/") return join(rootDir, "index.html");
   const safePath = pathname.replace(/^\/+/, "");
   if (!safePath || safePath.includes("..")) return "";
-  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html", "workspace-picker.js", "workspace-switch.js", "workspace-preview.html", "hr-preview.html", "database/personnel-model.js", "database/payroll-csv.js", "database/payroll-import.js", "hr-module.js", "xlsx-export.js", "database/hr-state.js"]);
+  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html", "workspace-picker.js", "workspace-switch.js", "workspace-preview.html", "hr-preview.html", "database/personnel-model.js", "database/payroll-csv.js", "database/payroll-import.js", "hr-module.js", "xlsx-export.js", "firm-session.js", "database/hr-state.js"]);
   if (!publicFiles.has(safePath)) return "";
   return join(rootDir, safePath);
 }

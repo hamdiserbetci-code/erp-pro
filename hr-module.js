@@ -5,6 +5,7 @@ import {validateHrState,canAccessHr} from './database/hr-state.js';
 
 let period=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit'}).format(new Date());
 let personEdit=null,attendanceEdit=null,payrollEdit=null,preview=null;
+export function resetHrModule(){personEdit=attendanceEdit=payrollEdit=preview=null;}
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=cents=>(cents/100).toLocaleString('tr-TR',{style:'currency',currency:'TRY'});
 const table=(headers,rows)=>`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${headers.length}">Bu dönem için kayıt bulunmuyor.</td></tr>`}</tbody></table></div>`;

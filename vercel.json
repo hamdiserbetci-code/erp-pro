@@ -16,7 +16,8 @@
           "workspace-preview.html",
           "hr-preview.html",
           "hr-module.js",
-          "xlsx-export.js"
+          "xlsx-export.js",
+          "firm-session.js"
         ]
       }
     }
