@@ -3002,6 +3002,43 @@ function renderControlCalendar(today, plans) {
   </section>`;
 }
 
+function renderCashProjection(today, plans) {
+  const valid = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
+    const d = new Date(value + "T00:00:00Z");
+    return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === value;
+  };
+  const end = new Date(Date.parse(today) + 29 * 86400000).toISOString().slice(0,10);
+  const eligible = plans.filter(p => valid(p.dueDate) && p.dueDate >= today && p.dueDate <= end);
+  const buckets = Array.from({length:30},(_,i)=>({date:new Date(Date.parse(today)+i*86400000).toISOString().slice(0,10),incoming:0,outgoing:0}));
+  const byDate = new Map(buckets.map(d=>[d.date,d]));
+  for (const p of eligible) {
+    const row=byDate.get(p.dueDate);
+    const amount=Math.round(planOpenAmount(p)*100);
+    if(p.direction==="receivable") row.incoming+=amount;
+    else row.outgoing+=amount;
+  }
+  let cumulative=0, minimum=0;
+  const rows=buckets.map(d=>{
+    const net=d.incoming-d.outgoing;
+    cumulative+=net;
+    minimum=Math.min(minimum,cumulative);
+    return {...d,net,cumulative};
+  });
+  const incoming=rows.reduce((n,d)=>n+d.incoming,0), outgoing=rows.reduce((n,d)=>n+d.outgoing,0);
+  const fmt=n=>money(n/100);
+  return `<section class="panel" style="padding:16px;margin-top:14px">
+    <div class="section-label">Finansal öngörü</div><h3 class="section-title">30 günlük planlanan nakit akışı</h3>
+    <p class="section-subtitle">${esc(today)} – ${esc(end)} · Açılış bakiyesi dahil değildir. Gecikmiş ve geçersiz vadeler kapsam dışıdır. Tahsilatların vadesinde gerçekleştiği varsayılır.</p>
+    <div class="report-summary-grid">
+    ${[["Beklenen tahsilat",incoming],["Planlanan ödeme",outgoing],["Net plan farkı",incoming-outgoing],["En yüksek birikimli plan açığı",-minimum]].map(([label,value])=>`<article><span>${esc(label)}</span><strong>${esc(fmt(value))}</strong></article>`).join("")}
+    </div>
+    <p class="section-subtitle">${minimum<0?"Uyarı: Planlanan ödemeler bazı günlerde birikimli tahsilatları aşıyor. Mevcut banka ve kasa bakiyeleri ayrıca kontrol edilmeli.":"Planlanan akışta birikimli negatif fark görünmüyor; bu ödeme gücü garantisi değildir."}</p>
+    <div class="table-wrap"><table><thead><tr><th>Tarih</th><th>Tahsilat</th><th>Ödeme</th><th>Net fark</th><th>Birikimli plan farkı</th></tr></thead><tbody>
+    ${rows.map(d=>`<tr><td>${esc(d.date)}</td><td>${esc(fmt(d.incoming))}</td><td>${esc(fmt(d.outgoing))}</td><td>${esc(fmt(d.net))}</td><td>${esc(fmt(d.cumulative))}</td></tr>`).join("")}
+    </tbody></table></div></section>`;
+}
+
 function renderControlCenter() {
   const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const end = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0,10);
@@ -3033,7 +3070,7 @@ function renderControlCenter() {
       <div class="table-wrap"><table><thead><tr><th>Vade</th><th>Plan</th><th>Cari</th><th>Yön</th><th>Açık tutar</th><th>Durum</th></tr></thead><tbody>
       ${due.length ? due.map(p => `<tr><td>${esc(p.dueDate)}</td><td>${esc(p.title || "-")}</td><td>${esc(p.partnerName || "-")}</td><td>${p.direction === "receivable" ? "Tahsilat" : "Ödeme"}</td><td>${esc(money(planOpenAmount(p)))}</td><td>${p.dueDate < today ? "Gecikmiş" : p.dueDate === today ? "Bugün" : "Yaklaşıyor"}</td></tr>`).join("") : '<tr><td colspan="6">Bu aralıkta açık vade yok.</td></tr>'}
       </tbody></table></div>
-    </section>${renderControlCalendar(today, plans)}`;
+    </section>${renderControlCalendar(today, plans)}${renderCashProjection(today, plans)}`;
 }
 
 function renderTab(tab) {
