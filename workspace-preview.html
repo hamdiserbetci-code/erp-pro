@@ -1,0 +1,15 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ERP PRO Firma Yönetimi</title><link rel="stylesheet" href="/styles.css"></head><body><main class="workspace-picker"><h1>ERP PRO · Firma Yönetimi</h1><p>Deneme ortamı — mali kayıt düzenleme kapalı.</p><form id="login"><label>Kullanıcı adı <input name="username" autocomplete="username" required></label><label>Parola <input name="password" type="password" autocomplete="current-password" required></label><button>Giriş yap</button></form><p id="status" role="status"></p><div id="picker"></div><button id="logout" hidden>Çıkış yap</button><a href="/">Mevcut ERP</a></main><script type="module">
+import {mountWorkspacePicker} from "/workspace-picker.js";
+import {createWorkspaceSwitch} from "/workspace-switch.js";
+const form=document.querySelector("#login"),status=document.querySelector("#status"),picker=document.querySelector("#picker"),logout=document.querySelector("#logout");
+let token=null,controller=null,abort=null;
+form.addEventListener("submit",async e=>{
+ e.preventDefault();const button=form.querySelector("button");button.disabled=true;
+ try{const response=await fetch("/api/workspace-auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(new FormData(form))),cache:"no-store"});
+ if(!response.ok)throw Error();const data=await response.json();if(typeof data.token!=="string")throw Error();
+ token=data.token;controller=createWorkspaceSwitch({token});abort=new AbortController();form.reset();form.hidden=true;logout.hidden=false;status.textContent="Firma seçiniz.";
+ await mountWorkspacePicker(picker,{token,signal:abort.signal,onSelect:async id=>{const selected=await controller.select(id);if(!abort.signal.aborted)status.textContent="Aktif firma: "+selected.id+" · Revizyon: "+selected.revision;}});
+ }catch{status.textContent="Giriş yapılamadı.";}finally{button.disabled=false;}
+});
+logout.addEventListener("click",async()=>{logout.disabled=true;try{const r=await fetch("/api/workspace-auth/logout",{method:"POST",headers:{Authorization:"Bearer "+token}});if(!r.ok)throw Error();abort?.abort();token=null;controller=null;picker.replaceChildren();form.hidden=false;logout.hidden=true;status.textContent="Oturum kapatıldı.";}catch{status.textContent="Oturum kapatılamadı; tekrar deneyin.";}finally{logout.disabled=false;}});
+</script></body></html>
