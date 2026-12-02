@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, appendFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
 const rootDir = process.cwd();
@@ -36,6 +36,26 @@ if (process.env.VERCEL) {
   await ensureDataStore();
 }
 
+const auditFile = join(dataDir, "audit.jsonl");
+const auditPaths = new Set(["/api/state","/api/bootstrap","/api/reset","/api/users","/api/users/password","/api/me/password","/api/backup"]);
+async function attachAudit(req,res,url,jsonBackend) {
+  const path=url.pathname;
+  if(!auditPaths.has(path) || (req.method==="GET" && path!=="/api/backup")) return;
+  const session=jsonBackend?await getJsonSession(req):getSession(req);
+  if(!session) return;
+  const actor={id:session.user.id,role:session.user.role};
+  res.once("finish",()=>{
+    const event={id:randomBytes(12).toString("hex"),at:new Date().toISOString(),actor,method:req.method,path,status:res.statusCode};
+    appendFile(auditFile,JSON.stringify(event)+"\n",{encoding:"utf8",mode:0o600}).catch(()=>console.error("Audit log write failed"));
+  });
+}
+async function readAuditEvents() {
+  try {
+    const raw=await readFile(auditFile,"utf8");
+    return raw.trim().split("\n").filter(Boolean).slice(-200).reverse().map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
+  } catch(error) {if(error.code==="ENOENT") return [];throw error;}
+}
+
 async function handleRequest(req, res) {
   if (process.env.VERCEL) {
     return handleJsonRequest(req, res);
@@ -43,6 +63,13 @@ async function handleRequest(req, res) {
 
   try {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    await attachAudit(req,res,url,false);
+    if(url.pathname==="/api/audit" && req.method==="GET"){
+      if(!(requireRole(req, ["admin"])).ok) return sendJson(res,403,{ok:false,error:"Yönetici yetkisi gerekli."});
+      res.setHeader("Cache-Control","no-store");
+      return sendJson(res,200,{ok:true,events:await readAuditEvents(),durable:!process.env.VERCEL});
+    }
+
 
     if (url.pathname === "/api/health") {
       return sendJson(res, 200, { ok: true, service: "atlas-insaat-erp" });
@@ -272,6 +299,13 @@ export default handleRequest;
 async function handleJsonRequest(req, res) {
   try {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    await attachAudit(req,res,url,true);
+    if(url.pathname==="/api/audit" && req.method==="GET"){
+      if(!(await requireJsonRole(req, ["admin"])).ok) return sendJson(res,403,{ok:false,error:"Yönetici yetkisi gerekli."});
+      res.setHeader("Cache-Control","no-store");
+      return sendJson(res,200,{ok:true,events:await readAuditEvents(),durable:!process.env.VERCEL});
+    }
+
 
     if (url.pathname === "/api/health") {
       return sendJson(res, 200, { ok: true, service: "atlas-insaat-erp" });
