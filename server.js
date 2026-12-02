@@ -62,20 +62,30 @@ async function getWorkspaceHandler(){
   if(!workspaceHandlerPromise){
     workspaceHandlerPromise=(async()=>{
       if(!process.env.DATABASE_URL || !process.env.IDENTITY_DATABASE_URL) throw new Error("Workspace database configuration missing");
-      const [{createPostgresStore},{createMembershipResolver},{createWorkspaceApi},{createWorkspaceHttpHandler},{Pool}]=await Promise.all([
+      const [{createPostgresStore},{createMembershipResolver,createWorkspaceLister},{createWorkspaceApi},{createWorkspaceHttpHandler},{Pool}]=await Promise.all([
         import("./database/postgres-store.js"),import("./database/identity-store.js"),
         import("./database/workspace-api.js"),import("./database/workspace-http.js"),import("pg")
       ]);
       const store=await createPostgresStore();
       const identityPool=new Pool({connectionString:process.env.IDENTITY_DATABASE_URL,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
       identityPool.on("error",()=>console.error("Identity database connection error"));
-      return createWorkspaceHttpHandler(createWorkspaceApi({store,resolveMembership:createMembershipResolver(identityPool)}));
+      const stateHandler=createWorkspaceHttpHandler(createWorkspaceApi({store,resolveMembership:createMembershipResolver(identityPool)}));
+      const list=createWorkspaceLister(identityPool);
+      return async(req,res)=>{
+        if(new URL(req.url,"http://localhost").pathname!=="/api/workspaces") return stateHandler(req,res);
+        res.setHeader("Cache-Control","no-store");
+        if(req.method!=="GET"){sendJson(res,405,{error:"Method not allowed"});return true;}
+        const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization||"")?.[1];
+        const workspaces=token?await list(token):null;
+        sendJson(res,workspaces===null?401:200,workspaces===null?{error:"Authentication required"}:{workspaces});
+        return true;
+      };
     })().catch(error=>{workspaceHandlerPromise=undefined;throw error;});
   }
   return workspaceHandlerPromise;
 }
 async function handleRequest(req, res) {
-  if((req.url||"").startsWith("/api/workspaces/")){
+  if(/^\/api\/workspaces(?:\/|\?|$)/.test(req.url||"")){
     if(process.env.ERP_WORKSPACE_API!=="1") return sendJson(res,404,{error:"Workspace API disabled"});
     try{
       const handler=await getWorkspaceHandler();
