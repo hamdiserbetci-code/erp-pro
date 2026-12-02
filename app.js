@@ -1853,6 +1853,37 @@ function wireActions() {
   // Template selection only populates the draft; no record is created until submission.
   if (appActionsWired) return;
   appActionsWired = true;
+  document.addEventListener("click", async event=>{
+    const button=event.target.closest("[data-audit-load]");
+    if(!button || currentUser?.user?.role!=="admin") return;
+    const target=document.querySelector("[data-audit-results]");
+    if(!target) return;
+    button.disabled=true;
+    target.textContent="İşlem geçmişi yükleniyor...";
+    try{
+      const response=await fetch("/api/audit",{credentials:"same-origin",cache:"no-store"});
+      if(!response.ok) throw new Error("İşlem geçmişi alınamadı.");
+      const data=await response.json();
+      const events=Array.isArray(data.events)?data.events:[];
+      const labels={"/api/state":"Veri güncelleme","/api/bootstrap":"Başlangıç verisi","/api/reset":"Sıfırlama","/api/users":"Kullanıcı yönetimi","/api/users/password":"Kullanıcı parolası","/api/me/password":"Parola değiştirme","/api/backup":"Yedek indirme"};
+      target.innerHTML=`<p>${data.durable?"Dosya tabanlı günlük; kayıt garantisi yoktur.":"Geçici ortam: günlük kalıcı değildir."}</p>
+      <div class="form-grid three"><div class="field"><label>Başlangıç tarihi</label><input type="date" data-audit-from></div><div class="field"><label>Bitiş tarihi</label><input type="date" data-audit-to></div>
+      <div class="field"><label>Kullanıcı kimliği</label><input data-audit-user></div>
+      <div class="field"><label>İşlem</label><select data-audit-path><option value="">Tümü</option>${Object.entries(labels).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></div>
+      <div class="field"><label>Sonuç</label><select data-audit-status><option value="">Tümü</option><option value="ok">Başarılı</option><option value="error">Başarısız</option></select></div></div>
+      <p data-audit-count role="status"></p><div class="table-wrap"><table><thead><tr><th>Tarih / saat (TSİ)</th><th>Kullanıcı</th><th>Rol</th><th>İşlem</th><th>HTTP</th></tr></thead><tbody data-audit-body></tbody></table></div>`;
+      const q=k=>target.querySelector("[data-audit-"+k+"]");
+      const date=e=>{const d=new Date(e.at);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(d):"";};
+      const renderRows=()=>{
+        const rows=events.filter(e=>{const day=date(e).slice(0,10),ok=e.status>=200&&e.status<300;return (!q("from").value||day>=q("from").value)&&(!q("to").value||day<=q("to").value)&&(!q("user").value||String(e.actor?.id??"").includes(q("user").value.trim()))&&(!q("path").value||e.path===q("path").value)&&(!q("status").value||(q("status").value==="ok"?ok:!ok));});
+        q("count").textContent=rows.length+" / "+events.length+" işlem";
+        q("body").innerHTML=rows.map(e=>`<tr><td>${esc(date(e)||"-")}</td><td>${esc(e.actor?.id??"-")}</td><td>${esc(e.actor?.role??"-")}</td><td>${esc((labels[e.path]||e.path)+" / "+e.method)}</td><td>${esc(e.status)} · ${e.status>=200&&e.status<300?"Başarılı":"Başarısız"}</td></tr>`).join("")||'<tr><td colspan="5">Kayıt yok.</td></tr>';
+      };
+      for(const key of ["from","to","user","path","status"]) q(key).addEventListener("input",renderRows);
+      renderRows();
+    }catch(error){target.textContent=error.message;}finally{button.disabled=false;}
+  });
+
   document.addEventListener("change", async event => {
     if (!event.target.matches("[data-backup-validate]") || currentUser?.user?.role !== "admin") return;
     const input=event.target, file=input.files?.[0], output=document.getElementById("backup-validation-result");
@@ -6588,7 +6619,9 @@ function renderSecurityCenter() {
   <h3>Yedek dosyası ön kontrolü</h3><p>Dosya yalnızca tarayıcıda incelenir; sunucuya gönderilmez ve kayıtlar değiştirilmez.</p>
   <label for="backup-file">JSON yedek dosyası</label><input id="backup-file" type="file" accept=".json,application/json" data-backup-validate>
   <pre id="backup-validation-result" role="status" style="white-space:pre-wrap"></pre>
-  <p>Geri yükleme ve otomatik yedekleme henüz etkin değildir.</p></section>`;
+  <p>Geri yükleme ve otomatik yedekleme henüz etkin değildir.</p>
+  <h3>İşlem geçmişi</h3><button type="button" class="workspace-action" data-audit-load>Son 200 işlemi getir</button>
+  <div data-audit-results role="region" aria-label="İşlem geçmişi"></div></section>`;
 }
 
 function renderUsers() {
