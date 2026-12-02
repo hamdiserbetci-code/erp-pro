@@ -229,6 +229,14 @@ async function handleRequest(req, res) {
       return sendJson(res, 200, next);
     }
 
+    if (url.pathname === "/api/backup" && req.method === "GET") {
+      if (!(requireRole(req, ["admin"])).ok) return sendJson(res, 403, { ok: false, error: "Yönetici yetkisi gerekli." });
+      const snapshot = await readState();
+      const stamp = new Date().toISOString();
+      res.writeHead(200, {"content-type":"application/json; charset=utf-8","cache-control":"no-store","content-disposition":'attachment; filename="erp-backup-'+stamp.slice(0,10)+'.json"'});
+      return res.end(JSON.stringify({format:"atlas-erp-state-backup",version:1,createdAt:stamp,state:snapshot},null,2));
+    }
+
     if (url.pathname === "/api/reset" && req.method === "POST") {
       if (!requireRole(req, ["admin"]).ok) return sendJson(res, 403, { ok: false, error: "Bu işlem için yönetici yetkisi gerekli." });
       await writeState({});
@@ -411,6 +419,14 @@ async function handleJsonRequest(req, res) {
       const next = { ...state, ...payload };
       await writeJsonFile(stateFile, next);
       return sendJson(res, 200, next);
+    }
+
+    if (url.pathname === "/api/backup" && req.method === "GET") {
+      if (!(await requireJsonRole(req, ["admin"])).ok) return sendJson(res, 403, { ok: false, error: "Yönetici yetkisi gerekli." });
+      const snapshot = await readJsonFile(stateFile, {});
+      const stamp = new Date().toISOString();
+      res.writeHead(200, {"content-type":"application/json; charset=utf-8","cache-control":"no-store","content-disposition":'attachment; filename="erp-backup-'+stamp.slice(0,10)+'.json"'});
+      return res.end(JSON.stringify({format:"atlas-erp-state-backup",version:1,createdAt:stamp,state:snapshot},null,2));
     }
 
     if (url.pathname === "/api/reset" && req.method === "POST") {
