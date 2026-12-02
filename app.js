@@ -1849,8 +1849,29 @@ function round2(value) {
 }
 
 function wireActions() {
+  // Template selection only populates the draft; no record is created until submission.
   if (appActionsWired) return;
   appActionsWired = true;
+  document.addEventListener("change", event => {
+    const select = event.target.closest("[data-tax-template]");
+    if (!select || state.activeTab !== "tax" || !select.value) return;
+    const record = state.documents.find(d=>d.id===select.value);
+    const form = document.querySelector('#content form[data-form="document"]');
+    if (!record || !form) return;
+    const [company,period,kind,stage] = (record.relatedId||"").split(" | ");
+    if (!company || !period || !kind || !stage) return;
+    form.elements.taxCompany.value=company;
+    form.elements.taxKind.value=kind;
+    form.elements.taxStage.value=stage;
+    form.elements.taxPeriod.value="";
+    form.elements.dueDate.value="";
+    form.elements.status.value="bekliyor";
+    form.elements.notes.value="";
+    form.elements.owner.value=record.owner||"Muhasebe";
+    select.value="";
+    form.elements.taxPeriod.focus();
+  });
+
 
   document.getElementById("nav").addEventListener("click", async (event) => {
     const groupToggle = event.target.closest("[data-nav-group]");
@@ -3072,6 +3093,9 @@ function renderTaxCenter() {
       <div class="field"><label>Not / resmi kaynak</label><input name="notes"></div>
       <button class="primary-btn" type="submit">Görev ekle</button>
     </form>
+    <h3 class="section-title">Önceki dönem görev şablonları</h3>
+    <p class="section-subtitle">Bir görevi seçerek giriş formuna firma, yükümlülük ve aşama bilgilerini aktarın. Yeni dönem ve doğrulanmış son tarih ayrıca girilmelidir.</p>
+    <div class="field"><label>Mevcut görevden şablon seç</label><select data-tax-template><option value="">Şablon seçin</option>${records.filter(d=>(d.relatedId||"").split(" | ").length===4).map(d=>`<option value="${esc(d.id)}">${esc(d.relatedId)}</option>`).join("")}</select></div>
     <h3 class="section-title">Firma / dönem kontrol matrisi</h3>
     <p class="section-subtitle">Yalnızca yapılandırılmış görevler. Oluşturulmamış aşamalar yükümlülüğün zorunlu olduğu anlamına gelmez.</p>
     ${["BİNYAPI","ETM"].map(company=>{
