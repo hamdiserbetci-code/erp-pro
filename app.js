@@ -1864,7 +1864,28 @@ function wireActions() {
       const keys=Object.keys(baseState).filter(k=>Array.isArray(baseState[k]));
       const invalid=keys.filter(k=>!Array.isArray(data.state[k]));
       if(invalid.length) throw new Error("Eksik veya geçersiz kayıt listeleri: "+invalid.join(", "));
-      output.textContent="Biçim ön kontrolü başarılı. Muhasebe bütünlüğü henüz doğrulanmadı.\n"+keys.map(k=>k+": "+data.state[k].length).join("\n");
+      const response=await fetch("/api/state",{credentials:"same-origin",cache:"no-store"});
+      if(!response.ok) throw new Error("Sunucu kayıtları okunamadı.");
+      const live=await response.json();
+      const lines=["Yedek tarihi: "+String(data.createdAt||"Belirsiz"),"Mevcut / Yedek / Fark"];
+      const warnings=[];
+      for(const k of keys){
+        if(!Array.isArray(live[k])) throw new Error("Sunucu kayıt listesi eksik: "+k);
+        const rows=data.state[k], ids=new Set();
+        for(const row of rows){
+          if(!row || typeof row!=="object" || Array.isArray(row)){warnings.push(k+": geçersiz kayıt");continue;}
+          if(row.id===undefined || row.id===null || row.id===""){warnings.push(k+": kimliksiz kayıt");continue;}
+          const id=String(row.id);
+          if(ids.has(id)) warnings.push(k+": mükerrer kimlik");
+          ids.add(id);
+        }
+        const diff=rows.length-live[k].length;
+        lines.push(k+": "+live[k].length+" / "+rows.length+" / "+(diff>0?"+":"")+diff);
+      }
+      if(data.state.company?.name!==live.company?.name) warnings.push("Firma adı farklı veya eksik.");
+      if(data.state.company?.currency!==live.company?.currency) warnings.push("Para birimi farklı veya eksik.");
+      output.textContent=(warnings.length?"Uyarılar mevcut.":"Yapısal karşılaştırma tamamlandı.")+"\n"+lines.join("\n")+"\n"+warnings.slice(0,30).join("\n")+"\nMuhasebe bütünlüğü doğrulanmadı; hiçbir kayıt değiştirilmedi.";
+
     } catch(error) { output.textContent="Ön kontrol başarısız: "+error.message; }
   });
 
