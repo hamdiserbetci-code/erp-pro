@@ -128,7 +128,7 @@ async function dispatchRequest(req, res) {
     if(loginAttempts.size>1000)loginAttempts.delete(loginAttempts.keys().next().value);
     if(++bucket.count>60){res.setHeader("Retry-After","60");return sendJson(res,429,{error:"Too many login attempts"});}
   }
-  if(statePath==="/api/runtime" && req.method==="GET")return sendJson(res,200,{workspaceUi:process.env.ERP_WORKSPACE_UI==="1" && process.env.ERP_WORKSPACE_API==="1"});
+  if(statePath==="/api/runtime" && req.method==="GET")return sendJson(res,200,{workspaceUi:process.env.ERP_WORKSPACE_UI==="1" && process.env.ERP_WORKSPACE_API==="1",previewOnly:process.env.ERP_PREVIEW_ONLY==="1"});
   res.erpStateResponse = statePath === "/api/state";
   if (["/api/state", "/api/bootstrap", "/api/reset"].includes(statePath)) {
     try {

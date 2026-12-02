@@ -119,6 +119,7 @@ void bootstrap().catch(() => {
 async function bootstrap() {
   resetManagementModule();resetHrModule();
   await firmSession.initialize();
+  if(firmSession.previewOnly && !document.getElementById("preview-notice")){const notice=document.createElement("div");notice.id="preview-notice";notice.className="preview-notice";notice.setAttribute("role","status");notice.textContent="TEST ORTAMI - Eski panelden bagimsizdir. Gercek mali veri girmeyin; deneme kayitlari kalici degildir.";document.body.prepend(notice);}
   currentUser = await fetchMe();
   if (!currentUser?.authenticated) {
     showAuthScreen();

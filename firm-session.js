@@ -1,14 +1,14 @@
 import {createWorkspaceSwitch} from './workspace-switch.js';
 
 export function createFirmSession({fetcher=globalThis.fetch,storage=globalThis.sessionStorage}={}){
-  let enabled=false,initialized=false,token=null,workspaces=[],activeId=null,client=null,dirty=false;
+  let enabled=false,previewOnly=false,initialized=false,token=null,workspaces=[],activeId=null,client=null,dirty=false;
   const key='erp-pro-workspace-';
   async function json(url,options){const response=await fetcher(url,{cache:'no-store',...options});const body=await response.json();if(!response.ok)throw Error(body.error||'Firma hizmeti kullanılamıyor.');return body;}
   function reset(){token=null;workspaces=[];activeId=null;client=null;dirty=false;for(const k of ['token','id','name'])storage.removeItem(key+k);}
   return {
-    get enabled(){return enabled;},get workspaces(){return workspaces;},get activeId(){return activeId;},
+    get previewOnly(){return previewOnly;},get enabled(){return enabled;},get workspaces(){return workspaces;},get activeId(){return activeId;},
     markDirty(){if(enabled)dirty=true;},
-    async initialize(){if(initialized)return;const config=await json('/api/runtime');enabled=config.workspaceUi===true;initialized=true;},
+    async initialize(){if(initialized)return;const config=await json('/api/runtime');enabled=config.workspaceUi===true;previewOnly=config.previewOnly===true;initialized=true;},
     async login(username,password){
       const body=await json('/api/workspace-auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
       if(typeof body.token!=='string'||body.token.length<32||body.token.length>512)throw Error('Geçersiz oturum.');
