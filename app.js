@@ -240,7 +240,7 @@ function removeDemoRecords(nextState) {
   nextState.invoices = (nextState.invoices || []).filter((invoice) => !demoInvoiceIds.has(invoice.id));
   nextState.purchaseBills = (nextState.purchaseBills || []).filter((bill) => !demoBillIds.has(bill.id));
   nextState.journalEntries = (nextState.journalEntries || []).filter(
-    (entry) => !demoPartnerIds.has(entry.partnerId) && !demoProjectIds.has(entry.projectId) && !demoReferences.has(entry.reference) && entry.source !== "opening_balance",
+    (entry) => !demoPartnerIds.has(entry.partnerId) && !demoProjectIds.has(entry.projectId) && !demoReferences.has(entry.reference),
   );
   nextState.paymentPlans = (nextState.paymentPlans || []).filter(
     (plan) => !demoPartnerIds.has(plan.partnerId) && !demoProjectIds.has(plan.projectId) && !demoInvoiceIds.has(plan.sourceId) && !demoBillIds.has(plan.sourceId),
