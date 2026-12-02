@@ -56,7 +56,36 @@ async function readAuditEvents() {
   } catch(error) {if(error.code==="ENOENT") return [];throw error;}
 }
 
+// Experimental workspace API: disabled unless explicitly enabled.
+let workspaceHandlerPromise;
+async function getWorkspaceHandler(){
+  if(!workspaceHandlerPromise){
+    workspaceHandlerPromise=(async()=>{
+      if(!process.env.DATABASE_URL || !process.env.IDENTITY_DATABASE_URL) throw new Error("Workspace database configuration missing");
+      const [{createPostgresStore},{createMembershipResolver},{createWorkspaceApi},{createWorkspaceHttpHandler},{Pool}]=await Promise.all([
+        import("./database/postgres-store.js"),import("./database/identity-store.js"),
+        import("./database/workspace-api.js"),import("./database/workspace-http.js"),import("pg")
+      ]);
+      const store=await createPostgresStore();
+      const identityPool=new Pool({connectionString:process.env.IDENTITY_DATABASE_URL,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
+      identityPool.on("error",()=>console.error("Identity database connection error"));
+      return createWorkspaceHttpHandler(createWorkspaceApi({store,resolveMembership:createMembershipResolver(identityPool)}));
+    })().catch(error=>{workspaceHandlerPromise=undefined;throw error;});
+  }
+  return workspaceHandlerPromise;
+}
 async function handleRequest(req, res) {
+  if((req.url||"").startsWith("/api/workspaces/")){
+    if(process.env.ERP_WORKSPACE_API!=="1") return sendJson(res,404,{error:"Workspace API disabled"});
+    try{
+      const handler=await getWorkspaceHandler();
+      if(await handler(req,res)) return;
+      return sendJson(res,404,{error:"Unknown workspace endpoint"});
+    }catch{
+      if(!res.headersSent) return sendJson(res,503,{error:"Workspace service unavailable"});
+      res.end();return;
+    }
+  }
   if (process.env.VERCEL) {
     return handleJsonRequest(req, res);
   }
