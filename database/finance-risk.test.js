@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {analyzeFinance} from "./finance-risk.js";
+const today="2026-12-03",p={id:"p",dueDate:today,direction:"payable",openCents:1000};
+test("payment and cash projection",()=>{const r=analyzeFinance({today,plans:[p],openingCents:500});assert.equal(r.horizons[0].projectedCents,-500);assert.equal(r.alerts[0].code,"UPCOMING_PAYMENT");});
+test("overdue separately reported",()=>{const r=analyzeFinance({today,plans:[{...p,dueDate:"2026-12-02",direction:"receivable"}]});assert.equal(r.alerts[0].code,"OVERDUE_RECEIVABLE");assert.equal(r.horizons[0].incomingCents,0);});
+test("missing opening balance not invented",()=>assert.equal(analyzeFinance({today}).horizons[0].projectedCents,null));
+test("duplicate excluded",()=>assert.equal(analyzeFinance({today,plans:[p,p]}).horizons[0].outgoingCents,1000));
+test("tax deadline",()=>assert.equal(analyzeFinance({today,documents:[{id:"d",type:"vergi",dueDate:today,status:"bekliyor"}]}).alerts[0].code,"UPCOMING_OBLIGATION"));
+test("invalid calendar date",()=>assert.throws(()=>analyzeFinance({today:"2026-02-30"})));
