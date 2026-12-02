@@ -1,0 +1,8 @@
+-- Design contract only; not a migration.
+-- Workspace snapshot optional fields:
+-- personnel: [{id,name,startDate,endDate,projectId}]
+-- attendance: [{personId,date,status,minutes}]
+-- payroll: [{personId,period,grossCents,netCents,employerPremiumCents,otherEmployerCostCents,projectId}]
+-- Payroll amounts are integer kuruş. Imported values are not statutory payroll calculations.
+-- HR fields require dedicated authorization before exposure through generic snapshot APIs.
+-- Do not put national identity numbers, bank accounts or medical details into this snapshot.
