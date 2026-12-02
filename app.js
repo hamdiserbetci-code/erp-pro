@@ -90,6 +90,8 @@ let state = clone(baseState);
 let currentUser = null;
 let users = [];
 let appActionsWired = false;
+let stateRevision = null;
+let saveQueue = Promise.resolve();
 const workspaceUi = {
   viewByTab: {},
   selectedByTab: {},
@@ -101,7 +103,9 @@ const workspaceUi = {
 };
 
 wireActions();
-void bootstrap();
+void bootstrap().catch(() => {
+  flash("Sunucu verileri okunamadı. Veri güvenliği için kayıt durduruldu; bağlantıyı kontrol edip sayfayı yenileyin.", true);
+});
 
 async function bootstrap() {
   currentUser = await fetchMe();
@@ -112,14 +116,7 @@ async function bootstrap() {
 
   hideAuthScreen();
   state = await loadState();
-  try {
-    seedIfEmpty();
-    syncMissingInvoiceJournals();
-  } catch (error) {
-    console.error("Açılış veri kontrolü tamamlanamadı.", error);
-  }
   users = currentUser?.user?.role === "admin" ? await fetchUsers() : [];
-  await persistState();
   render();
 }
 
@@ -176,18 +173,7 @@ function nextSeriesNumber(kind) {
 
 async function loadState() {
   const remote = await fetchState();
-  if (remote && Object.keys(remote).length > 0) {
-    return normalizeState({ ...clone(baseState), ...remote });
-  }
-
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return clone(baseState);
-    const parsed = JSON.parse(raw);
-    return normalizeState({ ...clone(baseState), ...parsed });
-  } catch {
-    return clone(baseState);
-  }
+  return normalizeState({ ...clone(baseState), ...remote });
 }
 
 function clone(value) {
@@ -219,7 +205,6 @@ function normalizeState(nextState) {
   nextState.company.numbering.purchasing ??= { prefix: "AF", next: 1, padding: 4 };
   nextState.company.numbering.delivery ??= { prefix: "IRS", next: 1, padding: 4 };
   nextState.company.numbering.progress ??= { prefix: "HAK", next: 1, padding: 4 };
-  removeDemoRecords(nextState);
   return nextState;
 }
 
@@ -252,27 +237,42 @@ function removeDemoRecords(nextState) {
   nextState.demoCleaned = true;
 }
 
-async function persistState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+function persistState() {
+  const snapshot = JSON.stringify(state);
+  const pending = saveQueue.then(() => saveSnapshot(snapshot));
+  saveQueue = pending.catch(() => false);
+  return pending;
+}
+
+async function saveSnapshot(snapshot) {
   try {
-    await fetch(API_URL, {
+    localStorage.setItem(STORAGE_KEY, snapshot);
+    if (!stateRevision) throw new Error("Sunucu sürümü eksik");
+    const response = await fetch(API_URL, {
       method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(state),
+      headers: { "content-type": "application/json", "If-Match": stateRevision },
+      body: snapshot,
     });
+    if (response.status === 412) {
+      stateRevision = null;
+      throw new Error("Başka bir oturum kayıtları değiştirdi");
+    }
+    if (!response.ok) throw new Error("Sunucu kaydı başarısız: " + response.status);
+    stateRevision = response.headers.get("ETag");
   } catch {
-    // Offline fallback remains in localStorage.
+    flash("Değişiklikler sunucuya kaydedilemedi. Bu cihazdaki kopya korundu; sayfayı kapatmadan tekrar kaydedin.", true);
+    return false;
   }
+  return true;
 }
 
 async function fetchState() {
-  try {
-    const response = await fetch(API_URL);
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
-  }
+  const response = await fetch(API_URL, {cache:"no-store"});
+  if (!response.ok) throw new Error("State unavailable");
+  const snapshot = await response.json();
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("Invalid snapshot");
+  stateRevision = response.headers.get("ETag");
+  return snapshot;
 }
 
 async function fetchMe() {
@@ -2033,7 +2033,7 @@ function wireActions() {
       const wasEdit = Boolean(data.id);
       if (action === "progress-bill") workspaceUi.progressFormOpen = false;
       if (wasEdit) clearEdit();
-      await persistState();
+      if (!(await persistState())) { render(); return; }
       render();
       form.reset();
       flash(
@@ -2064,11 +2064,7 @@ function wireActions() {
     if (systemButton) {
       const action = systemButton.dataset.systemAction;
       if (action === "seed") {
-        state = clone(baseState);
-        localStorage.removeItem(STORAGE_KEY);
-        seedIfEmpty();
-        await persistState();
-        render();
+        flash("Mali kayit guvenligi icin demo sifirlama kapatildi.", true);
         return;
       }
       if (action === "export") {
@@ -2215,7 +2211,7 @@ function wireActions() {
       if (!confirm("Bu kart silinsin mi? Bu işlem geri alınamaz.")) return;
       config.deleteCard(cardDelete.dataset.cardDelete);
       clearEdit();
-      await persistState();
+      if (!(await persistState())) { render(); return; }
       render();
       flash("Kart silindi.");
       return;
@@ -2228,7 +2224,7 @@ function wireActions() {
       if (!confirm("Bu hareket silinsin mi? Bu işlem geri alınamaz.")) return;
       config.deleteMovement(movementDelete.dataset.movementDelete);
       clearEdit();
-      await persistState();
+      if (!(await persistState())) { render(); return; }
       render();
       flash("Hareket silindi.");
       return;
@@ -2247,7 +2243,7 @@ function wireActions() {
     if (progressApprove) {
       try {
         const invoice = approveProgressBill(progressApprove.dataset.progressApprove);
-        await persistState();
+        if (!(await persistState())) { render(); return; }
         render();
         flash(`Hakediş onaylandı ve ${invoice.number} numaralı satış faturasına çevrildi.`);
       } catch (error) {
@@ -2327,7 +2323,7 @@ function showAuthScreen() {
           </div>
         </div>
         <h2>Oturum aç</h2>
-        <p>Sisteme erişmek için kullanıcı adı ve parolanızı girin. İlk kurulumda varsayılan kullanıcı hazırdır.</p>
+        <p>Kullanici adi ve yoneticinizin belirledigi parola ile oturum acin.</p>
         <form class="stack" data-form="login">
           <div class="field">
             <label>Kullanıcı adı</label>
@@ -2388,7 +2384,8 @@ function exportState() {
 }
 
 function csvEscape(value) {
-  const text = String(value ?? "");
+  const raw = String(value ?? "");
+  const text = typeof value === "string" && /^[\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
   if (/[",\n\r;]/.test(text)) {
     return `"${text.replaceAll('"', '""')}"`;
   }
@@ -2756,7 +2753,7 @@ function exportExcel(cardOnly = false) {
     exportData.headers.map(csvEscape).join(";"),
     ...exportData.rows.map((row) => row.map(csvEscape).join(";")),
   ].join("\r\n");
-  downloadTextFile(exportData.filename, csv, "text/csv;charset=utf-8;");
+  downloadTextFile(exportData.filename, "\uFEFF" + csv, "text/csv;charset=utf-8;");
   flash("Excel uyumlu CSV indirildi.");
 }
 
@@ -6631,7 +6628,6 @@ function renderUsers() {
       <h2 class="section-title">Sistem işlemleri</h2>
       <p class="section-subtitle">JSON, Excel, PDF, rehber, yazdırma ve oturum işlemleri bu modülden yönetilir.</p>
       <div class="workspace-actions">
-        <button class="workspace-action" type="button" data-system-action="seed">Demo verisini yenile</button>
         <button class="workspace-action" type="button" data-system-action="export">JSON indir</button>
         <button class="workspace-action" type="button" data-system-action="excel">Excel</button>
         <button class="workspace-action" type="button" data-system-action="pdf">PDF</button>

@@ -1,0 +1,38 @@
+# ERP PRO release status — 2026-12-03
+
+Branch: `ui-revamp-step1`. Status: **not cleared for production**.
+
+## Completed safety package
+
+- Loading the application no longer seeds, removes demonstration-like records, generates accounting journals, or saves automatically.
+- The persisted full SQLite snapshot is authoritative. Fields outside legacy SQL columns, including cash boxes and future module fields, survive reads.
+- SQLite commits complete without asynchronous work inside the transaction. The secondary JSON mirror uses an atomic rename; mirror failure does not invalidate a committed SQLite transaction.
+- Corrupt or unreadable JSON files are preserved. Only missing files are initialized. JSON writes use a temporary file and atomic rename.
+- Legacy snapshot writes require an existing ETag (`If-Match`); stale writes fail with 412, missing revisions with 428. Mutations are serialized within one process. This does not provide a cross-process lock for the JSON backend.
+- Staff and manager accounts cannot write the legacy snapshot; admin and accountant roles can. Existing PostgreSQL workspace membership checks remain in place.
+- Failed loads cannot restore a shared browser cache over server data. Failed saves are displayed. Successful-save messages are suppressed when saving fails.
+- CSV exports include a UTF-8 BOM and neutralize spreadsheet formulas in text cells.
+- New SQLite installations require an explicitly configured administrator password of at least 12 characters. Existing passwords are not changed.
+- Same-origin checks, private API caching, response security headers, bounded request bodies, and generic internal errors were added.
+
+## Validation
+
+Baseline: 63 passing tests. Safety tests exercise the real request handler with synthetic temporary SQLite data and mocked HTTP streams, without connecting to any production database. Coverage includes full snapshot round trips, concurrent stale writes, read-only roles, malformed bodies, cross-origin rejection, preservation of demo-like IDs, CSV injection, and corrupt JSON preservation.
+
+The host blocks loopback TCP connections (`EACCES`). The isolated server started successfully, but the browser could not reach it (`ERR_CONNECTION_TIMED_OUT`). Browser validation has **not** passed. Git clone also failed because the host could not resolve github.com; source reads and branch commits use the connected GitHub API.
+
+## Remaining release gates
+
+- Complete review of all historical changes and remaining module integration. Personnel/attendance/payroll and the unified management report currently have tested standalone modules; their complete main-application integration is not certified.
+- Verify multi-company membership, workspace switching, data separation, and role access against an isolated PostgreSQL staging database.
+- Complete and validate native Excel/PDF report requirements. Existing Excel export remains Excel-compatible CSV; existing PDF output uses browser printing.
+- Run real browser workflows for all modules, responsive layouts, saving failures and report exports.
+- Complete security, load/performance and accounting reconciliation checks in staging.
+- Confirm persistent staging storage and deployment configuration. Vercel's temporary JSON storage must not be used as the durable financial system of record.
+- Production/main merge requires the owner's final approval. No main merge or production deployment is authorized by this package.
+
+## Staging setup prerequisites
+
+Use a separate data directory and synthetic data; do not copy live financial or employee records. Use a single Node process for SQLite, persistent disk, Node 22.13+ (Node 24 used for local validation), and set `ADMIN_PASSWORD` before first startup. Configure HTTPS for production-mode secure cookies. Existing Render configuration needs that initialization secret supplied separately; never commit it.
+
+For PostgreSQL workspace validation, configure separate runtime credentials for `DATABASE_URL`, `IDENTITY_DATABASE_URL`, and `AUTH_DATABASE_URL` with the existing least-privilege roles and explicitly enable `ERP_WORKSPACE_API=1`. Apply migrations only to the isolated staging database. No migrations or data imports have been executed against live data.

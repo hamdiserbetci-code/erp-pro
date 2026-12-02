@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { readFile, writeFile, mkdir, appendFile } from "node:fs/promises";
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
+import { readFile, writeFile, mkdir, appendFile, rename } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
 const rootDir = process.cwd();
@@ -98,7 +98,40 @@ async function getAuthHandler(){
  })().catch(error=>{authHandlerPromise=undefined;throw error;});
  return authHandlerPromise;
 }
+let mutationQueue = Promise.resolve();
 async function handleRequest(req, res) {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return dispatchRequest(req, res);
+  const pending = mutationQueue.then(() => dispatchRequest(req, res));
+  mutationQueue = pending.catch(() => {});
+  return pending;
+}
+function snapshotTag(state) {
+  return '"' + createHash("sha256").update(JSON.stringify(state)).digest("hex") + '"';
+}
+async function dispatchRequest(req, res) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  if ((req.url || "").startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers.origin) {
+    let origin;
+    try { origin = new URL(req.headers.origin); } catch { return sendJson(res, 403, {error:"Invalid origin"}); }
+    if (origin.host !== req.headers.host) return sendJson(res, 403, {error:"Cross-origin request denied"});
+  }
+  const statePath = new URL(req.url || "/", "http://localhost").pathname;
+  res.erpStateResponse = statePath === "/api/state";
+  if (["/api/state", "/api/bootstrap", "/api/reset"].includes(statePath)) {
+    try {
+      const session = process.env.VERCEL ? await getJsonSession(req) : getSession(req);
+      if (!session) return sendJson(res, 401, {error:"Authentication required"});
+      if (req.method !== "GET") {
+        if (!["admin", "accountant"].includes(session.user.role)) return sendJson(res, 403, {error:"Read-only access"});
+        const current = process.env.VERCEL ? await readJsonFile(stateFile, {}) : await readState();
+        if (!req.headers["if-match"]) return sendJson(res, 428, {error:"Existing snapshot revision required"});
+        if (req.headers["if-match"] !== snapshotTag(current)) return sendJson(res, 412, {error:"Snapshot changed; reload before saving"});
+      }
+    } catch { return sendJson(res, 503, {error:"State unavailable"}); }
+  }
   if((req.url||"").startsWith("/api/workspace-auth/")){
     if(process.env.ERP_WORKSPACE_API!=="1")return sendJson(res,404,{error:"Workspace API disabled"});
     try{if(await (await getAuthHandler())(req,res))return;return sendJson(res,404,{error:"Unknown auth endpoint"});}
@@ -341,14 +374,14 @@ async function handleRequest(req, res) {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(indexData);
   } catch (error) {
-    sendJson(res, 500, { ok: false, error: error.message || "Internal Server Error" });
+    sendJson(res, error.statusCode || 500, { ok: false, error: error.statusCode ? error.message : "Internal Server Error" });
   }
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && process.env.ERP_NO_LISTEN !== "1") {
   const server = createServer(handleRequest);
   server.listen(port, () => {
-    console.log(`Atlas Insaat ERP running on http://localhost:${port}`);
+    console.log(`Atlas Insaat ERP running on http://localhost:${server.address().port}`);
   });
 }
 
@@ -500,7 +533,9 @@ async function handleJsonRequest(req, res) {
     if (url.pathname === "/api/state" && req.method === "PUT") {
       if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
       const payload = await readJson(req);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return sendJson(res, 400, {error:"State must be an object"});
       await writeJsonFile(stateFile, payload ?? {});
+      res.setHeader("ETag", snapshotTag(payload));
       return sendJson(res, 200, { ok: true });
     }
 
@@ -510,6 +545,7 @@ async function handleJsonRequest(req, res) {
       const state = await readJsonFile(stateFile, {});
       const next = { ...state, ...payload };
       await writeJsonFile(stateFile, next);
+      res.setHeader("ETag", snapshotTag(next));
       return sendJson(res, 200, next);
     }
 
@@ -529,7 +565,7 @@ async function handleJsonRequest(req, res) {
 
     return serveStaticOrIndex(url, res);
   } catch (error) {
-    sendJson(res, 500, { ok: false, error: error.message || "Internal Server Error" });
+    sendJson(res, error.statusCode || 500, { ok: false, error: error.statusCode ? error.message : "Internal Server Error" });
   }
 }
 
@@ -568,7 +604,8 @@ async function ensureJsonStore() {
 async function readJsonFile(file, fallback) {
   try {
     return JSON.parse(await readFile(file, "utf8"));
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
     await writeJsonFile(file, fallback);
     return fallback;
   }
@@ -576,7 +613,9 @@ async function readJsonFile(file, fallback) {
 
 async function writeJsonFile(file, value) {
   await mkdir(dataDir, { recursive: true });
-  await writeFile(file, JSON.stringify(value ?? {}, null, 2), "utf8");
+  const temporary = file + "." + randomBytes(8).toString("hex") + ".tmp";
+  await writeFile(temporary, JSON.stringify(value ?? {}, null, 2), {encoding:"utf8",mode:0o600});
+  await rename(temporary, file);
 }
 
 function createJsonUserRecord({ username, displayName, role, password }, users) {
@@ -901,7 +940,8 @@ async function ensureDataStore() {
 
   const userCount = db.prepare("SELECT COUNT(*) AS count FROM users").get().count;
   if (userCount === 0) {
-    const defaultPassword = "Admin123!";
+    const defaultPassword = process.env.ADMIN_PASSWORD;
+    if (!defaultPassword || defaultPassword.length < 12) throw new Error("Set ADMIN_PASSWORD to at least 12 characters before initializing the database");
     const salt = randomBytes(16).toString("hex");
     const hash = hashPassword(defaultPassword, salt);
     db.prepare(
@@ -910,11 +950,14 @@ async function ensureDataStore() {
         VALUES (?, ?, ?, ?, ?, ?)
       `,
     ).run("admin", "Sistem Yöneticisi", hash, salt, "admin", nowISO());
-    console.log("Default admin user created: admin / Admin123!");
+    console.log("Initial administrator created");
   }
 }
 
 async function readState() {
+  // The full snapshot preserves fields not represented by legacy SQL columns.
+  const saved = db.prepare("SELECT payload FROM app_state WHERE id = 1").get();
+  if (saved) return JSON.parse(saved.payload);
   const snapshot = buildStateFromTables();
   if (Object.keys(snapshot).length === 0) {
     const row = db.prepare("SELECT payload FROM app_state WHERE id = 1").get();
@@ -929,6 +972,9 @@ async function readState() {
 }
 
 async function writeState(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    const error = new Error("State must be an object"); error.statusCode = 400; throw error;
+  }
   const payload = normalizeExportState(state ?? {});
   db.exec("BEGIN");
   try {
@@ -943,12 +989,17 @@ async function writeState(state) {
           updated_at = excluded.updated_at
       `,
     ).run(serialized, new Date().toISOString());
-    await writeFile(stateFile, serialized, "utf8");
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  // SQLite is authoritative; a failed secondary export must never roll back a committed write.
+  const temporary = stateFile + "." + randomBytes(8).toString("hex") + ".tmp";
+  try {
+    await writeFile(temporary, JSON.stringify(payload, null, 2), {encoding:"utf8",mode:0o600});
+    await rename(temporary, stateFile);
+  } catch { console.error("Snapshot mirror failed; committed SQLite snapshot is preserved"); }
 }
 
 async function importLegacyState() {
@@ -962,12 +1013,26 @@ async function importLegacyState() {
 
 async function readJson(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 10 * 1024 * 1024) { const error = new Error("Request body too large"); error.statusCode = 413; throw error; }
+    chunks.push(chunk);
+  }
   const text = Buffer.concat(chunks).toString("utf8") || "{}";
-  return JSON.parse(text);
+  try { return JSON.parse(text); }
+  catch { const error = new Error("Invalid JSON"); error.statusCode = 400; throw error; }
 }
 
 function sendJson(res, statusCode, payload) {
+  if (statusCode === 200 && payload && typeof payload === "object" && !Array.isArray(payload)) {
+    // State responses and successful writes return the current persisted revision.
+    if (res.erpStateResponse && !Object.hasOwn(payload, "ok")) res.setHeader("ETag", snapshotTag(payload));
+    else if (res.erpStateResponse && payload.ok === true && db) {
+      const row = db.prepare("SELECT payload FROM app_state WHERE id=1").get();
+      if (row) res.setHeader("ETag", snapshotTag(JSON.parse(row.payload)));
+    }
+  }
   res.writeHead(statusCode, { "content-type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(payload, null, 2));
 }
@@ -1011,6 +1076,7 @@ function normalizeExportState(state) {
     ...state,
     activeTab: state.activeTab || "dashboard",
     company: {
+      ...state.company,
       name: state.company?.name || "Atlas Insaat ERP",
       currency: state.company?.currency || "TRY",
       numbering: {
@@ -1637,7 +1703,7 @@ function parseCookies(cookieHeader) {
 }
 
 function setCookie(res, name, value) {
-  res.setHeader("Set-Cookie", `${encodeURIComponent(name)}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax`);
+  res.setHeader("Set-Cookie", `${encodeURIComponent(name)}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`);
 }
 
 function clearCookie(res, name) {
