@@ -1,0 +1,20 @@
+name: ERP checks
+on:
+  push:
+    branches: [ui-revamp-step1, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check server.js
+      - run: node --check app.js
+      - run: |
+          for file in database/*.js; do node --check "$file" || exit 1; done
+      - run: node --test database/*.test.js
