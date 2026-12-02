@@ -9,7 +9,10 @@
           "index.html",
           "styles.css",
           "app.js",
-          "kullanim-rehberi.html"
+          "kullanim-rehberi.html",
+          "workspace-picker.js",
+          "workspace-switch.js",
+          "database/*.js"
         ]
       }
     }
