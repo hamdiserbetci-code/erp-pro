@@ -14,6 +14,7 @@ const port = Number(process.env.PORT || 3000);
 let db = null;
 if (!process.env.VERCEL) {
   const { DatabaseSync } = await import("node:sqlite");
+  await mkdir(dataDir, { recursive: true });
   db = new DatabaseSync(dbFile);
 }
 const sessionCookieName = "atlas_session";
@@ -229,7 +230,7 @@ async function handleRequest(req, res) {
     }
 
     if (url.pathname === "/api/reset" && req.method === "POST") {
-      if (!requireSession(req)) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      if (!requireRole(req, ["admin"]).ok) return sendJson(res, 403, { ok: false, error: "Bu işlem için yönetici yetkisi gerekli." });
       await writeState({});
       return sendJson(res, 200, { ok: true });
     }
@@ -413,7 +414,7 @@ async function handleJsonRequest(req, res) {
     }
 
     if (url.pathname === "/api/reset" && req.method === "POST") {
-      if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+      if (!(await requireJsonRole(req, ["admin"])).ok) return sendJson(res, 403, { ok: false, error: "Bu işlem için yönetici yetkisi gerekli." });
       await writeJsonFile(stateFile, {});
       return sendJson(res, 200, { ok: true });
     }
@@ -867,8 +868,9 @@ function resolveStatic(pathname) {
   if (pathname === "/") return join(rootDir, "index.html");
   const safePath = pathname.replace(/^\/+/, "");
   if (!safePath || safePath.includes("..")) return "";
-  const filePath = join(rootDir, safePath);
-  return filePath;
+  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html"]);
+  if (!publicFiles.has(safePath)) return "";
+  return join(rootDir, safePath);
 }
 
 function runMigrations() {
