@@ -7,6 +7,7 @@ const demoProjectCodes = new Set(["REN-2026-04"]);
 const demoReferences = new Set(["SF-0001", "AF-0001", "HAVALE-001", "EFT-002"]);
 
 const navItems = [
+  { id: "tax", label: "Vergi / SGK", hint: "Beyan ve ödeme takibi" },
   { id: "control", label: "Kontrol Merkezi", hint: "Günlük vade takibi" },
   { id: "finance", label: "Kasa", hint: "Tahsilat / ödeme" },
   { id: "warehouse", label: "Stok", hint: "Depo ve malzeme" },
@@ -26,7 +27,7 @@ const navItems = [
 ];
 
 const navGroups = [
-  { label: "Yönetim", items: ["control", "reports", "pnl"] },
+  { label: "Yönetim", items: ["control", "tax", "reports", "pnl"] },
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
   { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
@@ -2861,7 +2862,7 @@ function workspaceMeta(tab) {
 }
 
 function decorateWorkspace(tab, html) {
-  if (tab === "control") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
+  if (tab === "control" || tab === "tax") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
   const meta = workspaceMeta(tab);
   return `
     <section class="workspace-shell">
@@ -3039,6 +3040,32 @@ function renderCashProjection(today, plans) {
     </tbody></table></div></section>`;
 }
 
+function renderTaxCenter() {
+  const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const types = ["KDV","KDV-2","MUHSGK","SGK primi","Geçici vergi","Kurumlar vergisi","Diğer"];
+  const records = state.documents.filter(d=>["vergi","sgk"].includes(d.type));
+  const open = records.filter(d=>d.status!=="tamam");
+  const overdue = open.filter(d=>d.dueDate && d.dueDate<today);
+  return `<section class="panel" style="padding:16px">
+    <div class="section-label">Mali yükümlülükler</div><h2 class="section-title">Vergi ve SGK Merkezi</h2>
+    <p class="section-subtitle">Beyanname, tahakkuk ve ödeme için ayrı görev oluşturun. Son tarihleri resmi takvimden doğrulayarak girin. Bu ekran beyanname göndermez ve muhasebe fişi oluşturmaz.</p>
+    <div class="report-summary-grid">${[["Açık görev",open.length],["Geciken",overdue.length],["Bugün",open.filter(d=>d.dueDate===today).length],["Tamamlanan",records.length-open.length]].map(([l,v])=>`<article><span>${esc(l)}</span><strong>${v}</strong></article>`).join("")}</div>
+    <h3 class="section-title">Yeni yükümlülük görevi</h3>
+    <form class="form-grid three" data-form="document">
+      <input type="hidden" name="relatedType" value="internal">
+      <div class="field"><label>Görev başlığı (vergi türü, dönem, işlem)</label><input name="title" required placeholder="Örn. KDV 2026/11 beyanname" list="tax-task-types"><datalist id="tax-task-types">${types.flatMap(t=>["Beyanname","Tahakkuk","Ödeme"].map(stage=>`<option value="${esc(t+" - "+stage)}"></option>`)).join("")}</datalist></div>
+      <div class="field"><label>Kategori</label><select name="type"><option value="vergi">Vergi</option><option value="sgk">SGK</option></select></div>
+      <div class="field"><label>Dönem / firma referansı</label><input name="relatedId" required placeholder="2026/11"></div>
+      <div class="field"><label>Son tarih (doğrulanmış)</label><input type="date" name="dueDate" required></div>
+      <div class="field"><label>Sorumlu</label><input name="owner" required value="Muhasebe"></div>
+      <div class="field"><label>Durum</label><select name="status"><option value="bekliyor">Bekliyor</option><option value="islemde">İşlemde</option><option value="tamam">Tamam</option></select></div>
+      <div class="field"><label>Not / resmi kaynak</label><input name="notes"></div>
+      <button class="primary-btn" type="submit">Görev ekle</button>
+    </form>
+    <h3 class="section-title">Yükümlülük listesi</h3><p class="section-subtitle">Mevcut görevleri düzenlemek ve tamamlamak için Evrak Takibi modülünü kullanın.</p>
+    <div class="table-wrap"><table><thead><tr><th>Son tarih</th><th>Görev</th><th>Dönem / referans</th><th>Sorumlu</th><th>Durum</th></tr></thead><tbody>${records.slice().sort((a,b)=>(a.dueDate||"").localeCompare(b.dueDate||"")).map(d=>`<tr><td>${esc(d.dueDate||"-")}</td><td>${esc(d.title)}</td><td>${esc(d.relatedId||"-")}</td><td>${esc(d.owner||"-")}</td><td>${esc(d.status==="tamam"?"Tamamlandı":d.dueDate&&d.dueDate<today?"Gecikmiş":d.status==="islemde"?"İşlemde":"Bekliyor")}</td></tr>`).join("")||'<tr><td colspan="5">Henüz görev yok.</td></tr>'}</tbody></table></div></section>`;
+}
+
 function renderControlCenter() {
   const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const end = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0,10);
@@ -3075,6 +3102,7 @@ function renderControlCenter() {
 
 function renderTab(tab) {
   if (tab === "control") return renderControlCenter();
+  if (tab === "tax") return renderTaxCenter();
   const enterpriseModule = renderEnterpriseModule(tab);
   if (enterpriseModule) return enterpriseModule;
 
@@ -5170,6 +5198,7 @@ function renderDocuments() {
               <option value="resmi">Resmi Yazı</option>
               <option value="banka">Banka</option>
               <option value="vergi">Vergi</option>
+              <option value="sgk">SGK</option>
             </select>
           </div>
           <div class="field">
