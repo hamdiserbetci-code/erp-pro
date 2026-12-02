@@ -1520,3 +1520,11 @@ tr:hover td {
   .app-shell .table-wrap tbody tr:not(.selected-row):hover > td { background: #eef4fa; }
   .app-shell .table-wrap:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 }
+
+@media screen {
+.workspace-picker {display:grid;gap:12px;max-width:640px;margin:24px auto;padding:24px;}
+.workspace-choice {display:grid;gap:6px;text-align:left;padding:18px;border:1px solid #94a3b8;border-radius:10px;background:transparent;color:inherit;cursor:pointer;}
+.workspace-choice[aria-pressed="true"] {border:2px solid #2563eb;}
+.workspace-choice span {font-size:.85rem;}
+.workspace-choice:disabled {opacity:.65;cursor:wait;}
+}
