@@ -17,7 +17,7 @@ Branch: `ui-revamp-step1`. Status: **not cleared for production**.
 
 ## Validation
 
-Baseline: 63 passing tests; after the safety package: 67 passing tests locally and in GitHub CI for the safety package; 73 local tests after HR integration. Existing PostgreSQL isolation, runtime-store, identity and authentication integration jobs also passed in GitHub CI. Safety tests exercise the real request handler with synthetic temporary SQLite data and mocked HTTP streams, without connecting to any production database. Coverage includes full snapshot round trips, concurrent stale writes, read-only roles, malformed bodies, cross-origin rejection, preservation of demo-like IDs, CSV injection, and corrupt JSON preservation.
+Baseline: 63 passing tests; after the safety package: 67 passing tests locally and in GitHub CI for the safety package; 73 local tests after HR integration, also passed in CI with the complete HR browser round trip. Existing PostgreSQL isolation, runtime-store, identity and authentication integration jobs also passed in GitHub CI. Safety tests exercise the real request handler with synthetic temporary SQLite data and mocked HTTP streams, without connecting to any production database. Coverage includes full snapshot round trips, concurrent stale writes, read-only roles, malformed bodies, cross-origin rejection, preservation of demo-like IDs, CSV injection, and corrupt JSON preservation.
 
 The host blocks loopback TCP connections (`EACCES`). The isolated server started successfully, but the browser could not reach it (`ERR_CONNECTION_TIMED_OUT`). Browser validation has **not** passed locally. The initial 18-module browser smoke passed in GitHub CI on Ubuntu 24.04. A separate GitHub browser workflow now runs synthetic login, all existing module navigation, navigation snapshot preservation, backup access and JSON export checks with screenshots; its result must be reviewed separately. Git clone also failed because the host could not resolve github.com; source reads and branch commits use the connected GitHub API.
 
@@ -25,7 +25,7 @@ The host blocks loopback TCP connections (`EACCES`). The isolated server started
 
 - Complete review of all historical changes and remaining module integration. Personnel/attendance/payroll are integrated into the main menu for admin/accountant roles with persistent cards, editable attendance, CSV payroll preview/import, payroll corrections and exports. HR fields are validated server-side and omitted from other roles snapshot responses. The expanded browser workflow must confirm the complete HR round trip. Unified management reporting and multi-company main-application integration still need completion.
 - Verify multi-company membership, workspace switching, data separation, and role access against an isolated PostgreSQL staging database.
-- Complete and validate native Excel/PDF report requirements. Existing Excel export remains Excel-compatible CSV; existing PDF output uses browser printing.
+- Validate the new native XLSX reports and printable PDF layouts in the expanded browser workflow. Excel exports now use typed OOXML cells, frozen headers and filters; HR includes separate payroll, personnel, attendance and project-cost sheets. PDF output uses browser printing.
 - Run real browser workflows for all modules, responsive layouts, saving failures and report exports.
 - Complete security, load/performance and accounting reconciliation checks in staging.
 - Confirm persistent staging storage and deployment configuration. Vercel's temporary JSON storage must not be used as the durable financial system of record.
@@ -40,3 +40,7 @@ For PostgreSQL workspace validation, configure separate runtime credentials for 
 ## HR integration details
 
 Payroll imports retain supplied gross, net and employer-cost figures as integer kuruş. No statutory tax/SGK formula is invented, no journal entries are posted automatically, and net pay is not added a second time to employer cost. Project links and employment dates are validated. National identifiers, bank-account and health details are intentionally outside the supported personnel schema. Payroll import duplicates must be resolved through explicit row correction.
+
+## Native Excel reports
+
+A dependency-free XLSX exporter writes typed amounts and inline text, with formula execution disabled by construction. It includes formatted headers, column widths, filters, frozen header rows and landscape print settings. Regression tests cover workbook structure, sheet names, numeric cells, Turkish text, invalid data and formula-like text.

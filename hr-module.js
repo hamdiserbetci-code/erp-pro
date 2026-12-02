@@ -25,7 +25,7 @@ export function renderHrModule(state,role){
   const employee=id=>people.find(p=>p.id===id)?.name||id;
   return `<section class="panel" style="padding:20px"><div class="section-label">İnsan kaynakları</div><h2 class="section-title">Personel, Puantaj ve Bordro</h2>
     <p class="section-subtitle">${esc(state.company?.name)} · İşçilik maliyetleri proje bazında izlenir. Bordro tutarları dış programdan alınır; burada yasal bordro hesabı yapılmaz.</p>
-    <div class="workspace-actions"><button class="workspace-action" type="button" data-system-action="excel">Excel uyumlu CSV</button><button class="workspace-action" type="button" data-system-action="pdf">PDF / Yazdır</button></div>
+    <div class="workspace-actions"><button class="workspace-action" type="button" data-system-action="excel">Excel indir</button><button class="workspace-action" type="button" data-system-action="pdf">PDF / Yazdır</button></div>
     ${field('Çalışma dönemi',`<input type="month" data-hr-period value="${esc(period)}" required>`)}${warning}
     <h3>Personel kartları</h3><form class="form-grid three" data-hr-form="person">
       ${field('Personel kodu',`<input name="id" value="${esc(p.id)}" maxlength="128" ${personEdit?'readonly':''} required>`)}
@@ -104,4 +104,14 @@ export function wireHrModule({getState,getRole,save,refresh,notify}){
 export function hrExport(state){
   const people=new Map((state.personnel||[]).map(p=>[p.id,p.name]));
   return {filename:'personel-bordro-'+period+'.csv',headers:['Personel kodu','Ad soyad','Dönem','Brüt (TL)','Net (TL)','İşveren primi (TL)','Diğer işveren maliyeti (TL)','Proje'],rows:(state.payroll||[]).filter(r=>r.period===period).map(r=>[r.personId,people.get(r.personId)||r.personId,r.period,r.grossCents/100,r.netCents/100,r.employerPremiumCents/100,r.otherEmployerCostCents/100,r.projectId||'Dağıtılmamış'])};
+}
+
+export function hrWorkbookSheets(state){
+  const wages=hrExport(state),people=state.personnel||[];
+  return [
+    {name:'Bordro',headers:wages.headers,rows:wages.rows},
+    {name:'Personel',headers:['Kod','Ad soyad','İşe giriş','İşten çıkış','Proje'],rows:people.map(p=>[p.id,p.name,p.startDate,p.endDate||'',p.projectId||''])},
+    {name:'Puantaj',headers:['Personel','Tarih','Durum','Dakika'],rows:(state.attendance||[]).filter(r=>r.date.startsWith(period+'-')).map(r=>[r.personId,r.date,r.status,r.minutes])},
+    {name:'Proje iscilik',headers:['Proje','Personel sayısı','Brüt (TL)','Net (TL)','İşveren maliyeti (TL)'],rows:summarizePayroll((state.payroll||[]).filter(r=>r.period===period),people,period).map(r=>[r.projectId,r.employees,r.grossCents/100,r.netCents/100,r.employerCostCents/100])}
+  ];
 }

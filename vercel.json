@@ -15,7 +15,8 @@
           "database/*.js",
           "workspace-preview.html",
           "hr-preview.html",
-          "hr-module.js"
+          "hr-module.js",
+          "xlsx-export.js"
         ]
       }
     }

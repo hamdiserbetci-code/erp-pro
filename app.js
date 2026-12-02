@@ -1,4 +1,5 @@
-import {renderHrModule,wireHrModule,hrExport} from "./hr-module.js";
+import {buildXlsx} from "./xlsx-export.js";
+import {renderHrModule,wireHrModule,hrExport,hrWorkbookSheets} from "./hr-module.js";
 const STORAGE_KEY = "atlas-construction-erp-v1";
 const API_URL = "/api/state";
 const REPORT_FILTER_KEY = "atlas-report-filters-v1";
@@ -2752,12 +2753,10 @@ function exportExcel(cardOnly = false) {
     flash("Excel çıktısı için önce bir kart seçin.", true);
     return;
   }
-  const csv = [
-    exportData.headers.map(csvEscape).join(";"),
-    ...exportData.rows.map((row) => row.map(csvEscape).join(";")),
-  ].join("\r\n");
-  downloadTextFile(exportData.filename, "\uFEFF" + csv, "text/csv;charset=utf-8;");
-  flash("Excel uyumlu CSV indirildi.");
+  const sheets = state.activeTab === "hr" ? hrWorkbookSheets(state) : [{name:"Rapor",headers:exportData.headers,rows:exportData.rows}];
+  const workbook = buildXlsx(sheets);
+  downloadTextFile(exportData.filename.replace(/\.csv$/i,".xlsx"), workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  flash("Excel dosyasi indirildi.");
 }
 
 function exportPdf(cardOnly = false) {

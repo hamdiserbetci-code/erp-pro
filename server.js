@@ -1045,7 +1045,7 @@ function resolveStatic(pathname) {
   if (pathname === "/") return join(rootDir, "index.html");
   const safePath = pathname.replace(/^\/+/, "");
   if (!safePath || safePath.includes("..")) return "";
-  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html", "workspace-picker.js", "workspace-switch.js", "workspace-preview.html", "hr-preview.html", "database/personnel-model.js", "database/payroll-csv.js", "database/payroll-import.js", "hr-module.js", "database/hr-state.js"]);
+  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html", "workspace-picker.js", "workspace-switch.js", "workspace-preview.html", "hr-preview.html", "database/personnel-model.js", "database/payroll-csv.js", "database/payroll-import.js", "hr-module.js", "xlsx-export.js", "database/hr-state.js"]);
   if (!publicFiles.has(safePath)) return "";
   return join(rootDir, safePath);
 }

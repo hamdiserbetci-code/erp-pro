@@ -55,8 +55,9 @@ try {
     await page.locator('[data-hr-import]').waitFor();await saveAction(()=>page.locator('[data-hr-import]').click());
     const saved=await (await context.request.get(base+'/api/state')).json();
     assert.equal(saved.personnel[0].id,'ci-person');assert.equal(saved.attendance[0].minutes,480);assert.equal(saved.payroll[0].grossCents,1000000);assert.equal(saved.payroll[0].employerPremiumCents,200000);
-    const exported=page.waitForEvent('download');await page.locator('[data-system-action="excel"]').click();assert.match((await exported).suggestedFilename(),/\.csv$/);
+    const exported=page.waitForEvent('download');await page.locator('[data-system-action="excel"]').click();const workbook=await exported;assert.match(workbook.suggestedFilename(),/\.xlsx$/);await workbook.saveAs('test-results/payroll.xlsx');
     await page.reload({waitUntil:'networkidle'});await page.locator('#nav button[data-tab="hr"].active').waitFor();assert.match(await page.locator('#content').innerText(),/Synthetic Employee/);
+    const printWindow=page.waitForEvent('popup');await page.locator('[data-system-action="pdf"]').click();const report=await printWindow;await report.waitForLoadState();assert.match(await report.locator('body').innerText(),/Synthetic Employee/);await report.pdf({path:'test-results/payroll.pdf',format:'A4',landscape:true});await report.close();
     results.push({tab:'hr',status:'personnel, attendance, payroll import and CSV export persisted across reload'});
   }
   await page.screenshot({path:'test-results/desktop.png',fullPage:true});
