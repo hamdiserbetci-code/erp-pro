@@ -100,6 +100,7 @@ async function getAuthHandler(){
  return authHandlerPromise;
 }
 let mutationQueue = Promise.resolve();
+const loginAttempts = new Map();
 async function handleRequest(req, res) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return dispatchRequest(req, res);
   const pending = mutationQueue.then(() => dispatchRequest(req, res));
@@ -120,6 +121,13 @@ async function dispatchRequest(req, res) {
     if (origin.host !== req.headers.host) return sendJson(res, 403, {error:"Cross-origin request denied"});
   }
   const statePath = new URL(req.url || "/", "http://localhost").pathname;
+  if(statePath==="/api/login" && req.method==="POST"){
+    const address=req.socket?.remoteAddress||"unknown",now=Date.now();
+    let bucket=loginAttempts.get(address);
+    if(!bucket||now-bucket.started>=60_000){bucket={started:now,count:0};loginAttempts.set(address,bucket);}
+    if(loginAttempts.size>1000)loginAttempts.delete(loginAttempts.keys().next().value);
+    if(++bucket.count>60){res.setHeader("Retry-After","60");return sendJson(res,429,{error:"Too many login attempts"});}
+  }
   if(statePath==="/api/runtime" && req.method==="GET")return sendJson(res,200,{workspaceUi:process.env.ERP_WORKSPACE_UI==="1" && process.env.ERP_WORKSPACE_API==="1"});
   res.erpStateResponse = statePath === "/api/state";
   if (["/api/state", "/api/bootstrap", "/api/reset"].includes(statePath)) {
@@ -170,6 +178,7 @@ async function dispatchRequest(req, res) {
 
     if (url.pathname === "/api/login" && req.method === "POST") {
       const body = await readJson(req);
+      if(!body||typeof body!=="object")return sendJson(res,401,{error:"Invalid credentials"});
       const auth = authenticate(body.username, body.password);
       if (!auth.ok) {
         return sendJson(res, 401, { ok: false, error: "Geçersiz kullanıcı adı veya parola." });
@@ -382,6 +391,8 @@ async function dispatchRequest(req, res) {
 
 if (!process.env.VERCEL && process.env.ERP_NO_LISTEN !== "1") {
   const server = createServer(handleRequest);
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
   server.listen(port, () => {
     console.log(`Atlas Insaat ERP running on http://localhost:${server.address().port}`);
   });
@@ -406,8 +417,9 @@ async function handleJsonRequest(req, res) {
 
     if (url.pathname === "/api/login" && req.method === "POST") {
       const body = await readJson(req);
+      if(!body||typeof body.username!=="string"||typeof body.password!=="string"||body.username.length>128||body.password.length>1024)return sendJson(res,401,{error:"Invalid credentials"});
       const users = await readJsonFile(usersFile, []);
-      const user = users.find((item) => item.username === String(body.username || "").trim());
+      const user = users.find((item) => item.username === body.username.trim());
       if (!user || !verifyPassword(String(body.password || ""), user)) {
         return sendJson(res, 401, { ok: false, error: "Geçersiz kullanıcı adı veya parola." });
       }
@@ -1613,7 +1625,7 @@ function verifyPassword(password, user) {
 }
 
 function authenticate(username, password) {
-  if (!username || !password) return { ok: false };
+  if (typeof username!=="string"||typeof password!=="string"||!username||!password||username.length>128||password.length>1024) return { ok: false };
   const user = db.prepare("SELECT * FROM users WHERE username = ?").get(String(username).trim());
   if (!user) return { ok: false };
   if (!verifyPassword(String(password), user)) return { ok: false };

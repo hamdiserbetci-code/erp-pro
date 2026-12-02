@@ -1528,3 +1528,12 @@ tr:hover td {
 .workspace-choice span {font-size:.85rem;}
 .workspace-choice:disabled {opacity:.65;cursor:wait;}
 }
+
+/* Integrated finance, HR and review workspace controls. */
+.user-badge { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:flex-end; }
+.user-badge label { display:grid; gap:4px; color:var(--muted); font-size:.8rem; }
+.user-badge select { max-width:240px; min-height:40px; padding:8px 10px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); }
+.form-grid .field > label { display:grid; gap:7px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+@media (max-width:900px) { .user-badge { justify-content:flex-start; } .user-badge select { max-width:100%; } }
+@media print { thead { display:table-header-group; } tr { break-inside:avoid; } .pdf-page table { font-size:9pt; } .pdf-page section { margin-bottom:18px; } }

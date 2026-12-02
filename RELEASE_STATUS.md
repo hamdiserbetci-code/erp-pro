@@ -1,58 +1,62 @@
-# ERP PRO release status — 2026-12-03
+# ERP PRO release candidate — 2026-12-03
 
-Branch: `ui-revamp-step1`. Status: **not cleared for production**.
+Branch: ui-revamp-step1. Production clearance: pending staging acceptance and owner approval.
 
-## Completed safety package
+## Integrated scope
 
-- Loading the application no longer seeds, removes demonstration-like records, generates accounting journals, or saves automatically.
-- The persisted full SQLite snapshot is authoritative. Fields outside legacy SQL columns, including cash boxes and future module fields, survive reads.
-- SQLite commits complete without asynchronous work inside the transaction. The secondary JSON mirror uses an atomic rename; mirror failure does not invalidate a committed SQLite transaction.
-- Corrupt or unreadable JSON files are preserved. Only missing files are initialized. JSON writes use a temporary file and atomic rename.
-- Legacy snapshot writes require an existing ETag (`If-Match`); stale writes fail with 412, missing revisions with 428. Mutations are serialized within one process. This does not provide a cross-process lock for the JSON backend.
-- Staff and manager accounts cannot write the legacy snapshot; admin and accountant roles can. Existing PostgreSQL workspace membership checks remain in place.
-- Failed loads cannot restore a shared browser cache over server data. Failed saves are displayed. Successful-save messages are suppressed when saving fails.
-- CSV exports include a UTF-8 BOM and neutralize spreadsheet formulas in text cells.
-- New SQLite installations require an explicitly configured administrator password of at least 12 characters. Existing passwords are not changed.
-- Same-origin checks, private API caching, response security headers, bounded request bodies, and generic internal errors were added.
+The existing Node.js, JavaScript, SQLite and opt-in PostgreSQL architecture is retained. The main application combines finance, commercial operations, projects, tax/SGK deadline tracking, personnel, attendance, imported payroll, project employer costs and financial review.
 
-## Validation
+Personnel cards and attendance are editable and persistent. Payroll CSV files have validated previews/import, corrections, project summaries and exports. Imported values are retained; statutory calculations and automatic payroll journal entries are not invented. HR data is restricted to admin/accountant roles.
 
-Baseline: 63 passing tests; after the safety package: 67 passing tests locally and in GitHub CI for the safety package; 73 local tests after HR integration, also passed in CI with the complete HR browser round trip. Existing PostgreSQL isolation, runtime-store, identity and authentication integration jobs also passed in GitHub CI. Safety tests exercise the real request handler with synthetic temporary SQLite data and mocked HTTP streams, without connecting to any production database. Coverage includes full snapshot round trips, concurrent stale writes, read-only roles, malformed bodies, cross-origin rejection, preservation of demo-like IDs, CSV injection, and corrupt JSON preservation.
+Mali Denetim combines finance horizons, due-date alerts, period sales/purchase rankings, trial-balance/related-party findings, lifetime project journal costs and payroll reconciliation. Missing and invalid data are explicit; unknown opening cash stays unknown. Payroll is not added again to journal expenses. Trial-balance imports are read-only session analyses.
 
-The host blocks loopback TCP connections (`EACCES`). The isolated server started successfully, but the browser could not reach it (`ERR_CONNECTION_TIMED_OUT`). Browser validation has **not** passed locally. The initial 18-module browser smoke passed in GitHub CI on Ubuntu 24.04. A separate GitHub browser workflow now runs synthetic login, all existing module navigation, navigation snapshot preservation, backup access and JSON export checks with screenshots; its result must be reviewed separately. Git clone also failed because the host could not resolve github.com; source reads and branch commits use the connected GitHub API.
+Native XLSX exports use typed amounts, inline text, styled headers, frozen rows, filters and column widths. HR includes separate payroll, personnel, attendance and project-cost sheets. Audit exports include all rows; the screen limits tables to 100 rows. PDF reports print the report data rather than placeholder pages.
+
+Opt-in company selection uses existing PostgreSQL membership, authentication and revision APIs. Firm changes clear previews/editors and block on unsaved changes. Tokens and firm selection use session storage. Default SQLite installations are not automatically migrated. Legacy user administration/audit screens remain outside workspace mode; identity provisioning uses the existing database administration path.
+
+ERP PRO branding, consistent controls, keyboard focus and accessible status/error messages complement the existing interface.
+
+## Integrity and security
+
+- Opening or navigating the application no longer seeds, cleans demonstration-like IDs, generates journals, or saves financial records automatically. Demo reset is disabled.
+- Full SQLite snapshots preserve fields absent from legacy relational columns. Transactions contain no asynchronous file operation; secondary JSON mirrors use atomic rename.
+- Corrupt/unreadable JSON is preserved; only missing files are initialized. Multi-process JSON locking is not provided.
+- Legacy writes require ETags, reject stale revisions, serialize within the process, and report failed saves.
+- Staff/manager roles cannot write legacy snapshots. HR data is omitted from non-accounting snapshots, including workspace viewers. HR validates employees, dates, duplicates, amounts and project references, and rejects unsupported sensitive fields.
+- New SQLite installations require an explicit administrator password of at least 12 characters. Existing passwords are unchanged. Production cookies are secure. Login attempts, credential/body sizes and request times are bounded.
+- Same-origin checks, private API caching, response security headers and generic internal errors are in place.
+- PostgreSQL updates and their authenticated-actor audit event share one transaction. Audit failure rolls back the update; stale writes create no successful-write event.
+- Files being read during a firm/user change cannot later populate another firm's preview.
+
+## Verification
+
+Original suite: 63 tests. Current local suite: 83 passing tests, plus syntax checks.
+
+GitHub CI has passed the expanded suite and real PostgreSQL RLS, runtime-store, identity and authentication integration checks. Chromium has passed login/navigation for all 20 current modules, HR persistence/import/export, read-only audit imports, related-party findings, actual XLSX/PDF generation and workbook ZIP/XML validation.
+
+Main-UI company contract tests cover authenticated selection, scoped saving, viewer access, cross-firm UI isolation and unsaved edits. These use synthetic HTTP fixtures; PostgreSQL is independently integration-tested. Combined deployment acceptance is still required.
+
+Desktop/mobile screenshots, workbooks, PDFs and JSON summaries are available in GitHub Actions artifacts named erp-browser-results. All use synthetic data.
+
+A local synthetic test with 10,000 plans and 10,000 commercial rows took about 69 ms for reporting and 66 ms for a 1.58 MB XLSX file, with about 16 MB heap. This is not a staging load test or a live-workload guarantee.
+
+The final hardening commit must have green checks before staging acceptance. These tests do not replace acceptance of every existing transaction workflow.
 
 ## Remaining release gates
 
-- Complete review of all historical changes and remaining module integration. Personnel/attendance/payroll are integrated into the main menu for admin/accountant roles with persistent cards, editable attendance, CSV payroll preview/import, payroll corrections and exports. HR fields are validated server-side and omitted from other roles snapshot responses. The expanded browser workflow must confirm the complete HR round trip. The main application now supports opt-in PostgreSQL workspace login, firm selection and workspace-scoped saving. Unified management reporting is now integrated in the main menu. Actual staging acceptance remains outstanding.
-- Verify multi-company membership, workspace switching, data separation, and role access against an isolated PostgreSQL staging database.
-- Validate the new native XLSX reports and printable PDF layouts in the expanded browser workflow. Excel exports now use typed OOXML cells, frozen headers and filters; HR includes separate payroll, personnel, attendance and project-cost sheets. PDF output uses browser printing.
-- Run real browser workflows for all modules, responsive layouts, saving failures and report exports.
-- Complete security, load/performance and accounting reconciliation checks in staging.
-- Confirm persistent staging storage and deployment configuration. Vercel's temporary JSON storage must not be used as the durable financial system of record.
-- Production/main merge requires the owner's final approval. No main merge or production deployment is authorized by this package.
+1. Identify and connect a separate staging target. Render and Vercel configurations both exist; neither has been assumed to be staging. No deployment has been made.
+2. Configure isolated persistence and least-privilege credentials in the hosting provider's secret settings, never committed files or chat messages.
+3. Accept the deployment with synthetic data: real company login/isolation, existing transaction workflows, tax/SGK tasks, payroll reconciliation, exports, recovery procedures, ingress controls and load checks.
+4. Obtain owner approval before main merge or live deployment.
 
-## Staging setup prerequisites
+No live database was connected, no real financial records were modified/deleted, no main merge occurred and no production deployment occurred.
 
-Use a separate data directory and synthetic data; do not copy live financial or employee records. Use a single Node process for SQLite, persistent disk, Node 22.13+ (Node 24 used for local validation), and set `ADMIN_PASSWORD` before first startup. Configure HTTPS for production-mode secure cookies. Existing Render configuration needs that initialization secret supplied separately; never commit it.
+## Staging setup
 
-For PostgreSQL workspace validation, configure separate runtime credentials for `DATABASE_URL`, `IDENTITY_DATABASE_URL`, and `AUTH_DATABASE_URL` with the existing least-privilege roles and explicitly enable `ERP_WORKSPACE_API=1`. Apply migrations only to the isolated staging database. No migrations or data imports have been executed against live data.
+SQLite: separate data directory, one Node process, persistent disk, Node 22.13+ (Node 24 used for local/browser checks), explicit initial ADMIN_PASSWORD of at least 12 characters. Configure HTTPS when NODE_ENV=production so secure cookies work.
 
-## HR integration details
+PostgreSQL: configure DATABASE_URL, IDENTITY_DATABASE_URL and AUTH_DATABASE_URL with the existing least-privilege roles. Enable both ERP_WORKSPACE_API=1 and ERP_WORKSPACE_UI=1. Apply migrations only to the isolated staging database. Default installations retain the existing SQLite path.
 
-Payroll imports retain supplied gross, net and employer-cost figures as integer kuruş. No statutory tax/SGK formula is invented, no journal entries are posted automatically, and net pay is not added a second time to employer cost. Project links and employment dates are validated. National identifiers, bank-account and health details are intentionally outside the supported personnel schema. Payroll import duplicates must be resolved through explicit row correction.
+Vercel temporary JSON storage must not be the durable financial system of record. Verify backup/recovery against the chosen persistent staging backend before approval.
 
-## Native Excel reports
-
-A dependency-free XLSX exporter writes typed amounts and inline text, with formula execution disabled by construction. It includes formatted headers, column widths, filters, frozen header rows and landscape print settings. Regression tests cover workbook structure, sheet names, numeric cells, Turkish text, invalid data and formula-like text.
-
-## Workspace main-application integration
-
-Enable both ERP_WORKSPACE_API=1 and ERP_WORKSPACE_UI=1 only in the isolated staging environment after configuring the three existing least-privilege PostgreSQL connections. The default installation remains on its current SQLite architecture. Workspace tokens and selected firm are kept in session storage; financial snapshots are not restored from the legacy shared browser cache. Switching uses membership-verified workspace APIs and revision checks, clears HR previews/editor state and blocks on unsaved changes. Legacy user-administration and legacy audit screens are hidden in workspace mode; identity provisioning continues through the existing database administration path. Browser contract tests use synthetic HTTP fixtures; real membership, RLS and authentication remain covered by PostgreSQL integration CI.
-
-PDF output now derives printable tables from the same report rows as Excel, including the four HR sections, rather than a placeholder page. Local test count after workspace/export integration: 79 passing.
-
-## Unified financial review
-
-The main Mali Denetim screen combines existing tested finance, commercial, project-cost, trial-balance and payroll engines. Sales/purchases/payroll are period-filtered; projects use net lifetime journal movements and payroll stays a separate reconciliation source to avoid double counting. Missing/invalid sections are explicit; unknown opening cash is not reported as zero. Trial-balance CSV imports remain in the browser session and are cleared on login/logout and firm changes. Excel/PDF reports include the full result sets while the screen limits each table to 100 rows. Warnings are review findings, not statutory tax/SGK assessments.
-
-The preceding workspace, native XLSX and PDF package passed all CI jobs, including Chromium and report archive/XML checks. The expanded financial-review package requires its own CI result. Local test count: 83.
+Validation commands: npm test; node tests/performance.mjs; node --check app.js; node --check server.js. Browser/PostgreSQL evidence is produced by GitHub Actions.

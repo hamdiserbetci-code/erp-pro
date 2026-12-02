@@ -1,4 +1,5 @@
-// Opt-in adapter; not yet wired into the live ERP request handlers.
+import {randomUUID} from 'node:crypto';
+// Opt-in adapter; workspace membership is resolved before this boundary.
 export async function createPostgresStore({connectionString=process.env.DATABASE_URL}={}) {
   if(!connectionString) throw new Error("DATABASE_URL is required");
   const url=new URL(connectionString);
@@ -26,14 +27,18 @@ export async function createPostgresStore({connectionString=process.env.DATABASE
       const result=await scoped(id,client=>client.query("SELECT payload, revision::text, updated_at FROM erp_private.snapshots WHERE workspace_id=$1",[workspace(id)]));
       return result.rows[0]??null;
     },
-    async write(id,payload,expectedRevision){
+    async write(id,payload,expectedRevision,actor={userId:'system',role:'system'}){
       workspace(id);
       if(!payload||typeof payload!=="object"||Array.isArray(payload)) throw new Error("Invalid snapshot");
       if(typeof expectedRevision!=="string"||!/^(0|[1-9][0-9]*)$/.test(expectedRevision)) throw new Error("Expected revision required");
       const values=[id,JSON.stringify(payload)];
-      const result=await scoped(id,client=>expectedRevision==="0"
-        ?client.query("INSERT INTO erp_private.snapshots(workspace_id,payload) VALUES($1,$2::jsonb) ON CONFLICT DO NOTHING RETURNING revision::text",values)
-        :client.query("UPDATE erp_private.snapshots SET payload=$2::jsonb,revision=revision+1,updated_at=now() WHERE workspace_id=$1 AND revision=$3::bigint RETURNING revision::text",[...values,expectedRevision]));
+      const result=await scoped(id,async client=>{
+        const saved=expectedRevision==="0"
+          ?await client.query("INSERT INTO erp_private.snapshots(workspace_id,payload) VALUES($1,$2::jsonb) ON CONFLICT DO NOTHING RETURNING revision::text",values)
+          :await client.query("UPDATE erp_private.snapshots SET payload=$2::jsonb,revision=revision+1,updated_at=now() WHERE workspace_id=$1 AND revision=$3::bigint RETURNING revision::text",[...values,expectedRevision]);
+        if(saved.rowCount)await client.query("INSERT INTO erp_private.audit_events(id,workspace_id,actor_id,actor_role,method,path,status) VALUES($1,$2,$3,$4,'PUT',$5,200)",[randomUUID(),id,String(actor.userId),String(actor.role),'/api/workspaces/'+id+'/state']);
+        return saved;
+      });
       if(!result.rowCount){const error=new Error("Snapshot revision conflict");error.code="REVISION_CONFLICT";throw error;}
       return result.rows[0];
     },

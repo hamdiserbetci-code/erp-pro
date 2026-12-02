@@ -3,7 +3,8 @@ import {analyzeTrialBalance} from './database/trial-balance.js';
 
 let period=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit'}).format(new Date());
 let importedAccounts=null;
-export function resetManagementModule(){importedAccounts=null;}
+let generation=0;
+export function resetManagementModule(){generation++;importedAccounts=null;}
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=value=>value===null||value===undefined?'Veri yok':(value/100).toLocaleString('tr-TR',{style:'currency',currency:'TRY'});
 const cents=value=>{const n=typeof value==='number'?value:NaN,c=Math.round(n*100);return Number.isSafeInteger(c)&&Math.abs(n*100-c)<0.00001?c:null;};
@@ -86,6 +87,6 @@ export function parseTrialBalanceCsv(text){
 export function wireManagement({refresh,notify}){
   document.addEventListener('change',async event=>{
     if(event.target.matches('[data-management-period]')){period=event.target.value;refresh();}
-    if(event.target.matches('[data-management-mizan]'))try{const file=event.target.files[0];if(!file)return;if(file.size>5_000_000)throw Error('Dosya 5 MB sınırını aşıyor.');importedAccounts=parseTrialBalanceCsv(await file.text());refresh();notify('Mizan analizi hazır.');}catch(e){notify(e.message,true);}
+    if(event.target.matches('[data-management-mizan]'))try{const file=event.target.files[0];if(!file)return;if(file.size>5_000_000)throw Error('Dosya 5 MB sınırını aşıyor.');const current=generation,text=await file.text();if(current!==generation)return;importedAccounts=parseTrialBalanceCsv(text);refresh();notify('Mizan analizi hazır.');}catch(e){notify(e.message,true);}
   });
 }

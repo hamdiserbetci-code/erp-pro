@@ -5,7 +5,8 @@ import {validateHrState,canAccessHr} from './database/hr-state.js';
 
 let period=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit'}).format(new Date());
 let personEdit=null,attendanceEdit=null,payrollEdit=null,preview=null;
-export function resetHrModule(){personEdit=attendanceEdit=payrollEdit=preview=null;}
+let generation=0;
+export function resetHrModule(){generation++;personEdit=attendanceEdit=payrollEdit=preview=null;}
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=cents=>(cents/100).toLocaleString('tr-TR',{style:'currency',currency:'TRY'});
 const table=(headers,rows)=>`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${headers.length}">Bu dönem için kayıt bulunmuyor.</td></tr>`}</tbody></table></div>`;
@@ -83,7 +84,8 @@ export function wireHrModule({getState,getRole,save,refresh,notify}){
     if(event.target.matches('[data-hr-period]')){period=event.target.value;preview=null;refresh();}
     if(event.target.matches('[data-hr-csv]'))void run(async()=>{
       const file=event.target.files[0];if(!file)return;if(file.size>5_000_000)throw Error('Dosya 5 MB sınırını aşıyor.');
-      const rows=parsePayrollCsv(await file.text(),period);if(!rows.length)throw Error('Dosyada bordro satırı yok.');
+      const current=generation,selectedPeriod=period,text=await file.text();if(current!==generation||selectedPeriod!==period)return;
+      const rows=parsePayrollCsv(text,period);if(!rows.length)throw Error('Dosyada bordro satırı yok.');
       const candidate={...getState(),payroll:[...(getState().payroll||[]),...rows]};validateHrState(candidate);
       const summary=summarizePayroll(rows,getState().personnel||[],period);
       preview={period,rows,total:summary.reduce((sum,r)=>sum+r.employerCostCents,0)};refresh();

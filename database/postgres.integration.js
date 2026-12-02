@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {createPostgresStore} from "./postgres-store.js";
+import {Pool} from "pg";
 const store=await createPostgresStore();
 try{
  await store.health();
@@ -13,5 +14,13 @@ try{
  assert.equal(results.filter(r=>r.status==="fulfilled").length,1);
  assert.equal(results.filter(r=>r.status==="rejected"&&r.reason.code==="REVISION_CONFLICT").length,1);
  assert.equal((await store.read("integration-etm")).revision,"2");
+ const audit=new Pool({connectionString:process.env.DATABASE_URL});
+ const client=await audit.connect();
+ try{
+  await client.query('BEGIN');await client.query("SELECT set_config('erp.workspace_id','integration-etm',true)");
+  const result=await client.query("SELECT workspace_id,actor_id FROM erp_private.audit_events ORDER BY occurred_at");
+  assert.equal(result.rows.length,2);assert.ok(result.rows.every(row=>row.workspace_id==='integration-etm'&&row.actor_id==='system'));
+  await client.query('ROLLBACK');
+ }finally{client.release();await audit.end();}
  console.log("PostgreSQL adapter integration passed");
 }finally{await store.close();}

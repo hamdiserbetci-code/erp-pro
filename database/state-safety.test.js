@@ -15,7 +15,7 @@ test('isolated HTTP: durable full snapshots, revisions, roles and invalid reques
   const {default:handle}=await import('../server.js');
   const request = async(path,options={})=>{
     const req=Readable.from(options.body?[Buffer.from(options.body)]:[]);
-    Object.assign(req,{url:path,method:options.method||'GET',headers:{host:'erp.test',...Object.fromEntries(Object.entries(options.headers||{}).map(([k,v])=>[k.toLowerCase(),v]))}});
+    Object.assign(req,{url:path,method:options.method||'GET',socket:{remoteAddress:options.remoteAddress||'127.0.0.1'},headers:{host:'erp.test',...Object.fromEntries(Object.entries(options.headers||{}).map(([k,v])=>[k.toLowerCase(),v]))}});
     const res=new EventEmitter();const headers=new Headers();let status=200,body='';
     res.setHeader=(k,v)=>headers.set(k,v);
     res.writeHead=(s,h={})=>{status=s;for(const [k,v]of Object.entries(h))headers.set(k,v);res.headersSent=true;};
@@ -50,6 +50,8 @@ test('isolated HTTP: durable full snapshots, revisions, roles and invalid reques
   const staffState=await (await request('/api/state',{headers:{cookie:staffCookie}})).json();
   assert.equal(Object.hasOwn(staffState,'personnel'),false);assert.equal(Object.hasOwn(staffState,'payroll'),false);assert.equal(Object.hasOwn(staffState,'attendance'),false);
   assert.equal((await request('/api/state',{method:'PUT',headers:{...headers,cookie:staffCookie,'if-match':current},body:'{}'})).status,403);
+  for(let i=0;i<60;i++)assert.equal((await request('/api/login',{method:'POST',remoteAddress:'192.0.2.1',headers:{'content-type':'application/json'},body:'{}'})).status,401);
+  const limited=await request('/api/login',{method:'POST',remoteAddress:'192.0.2.1',headers:{'content-type':'application/json'},body:'{}'});assert.equal(limited.status,429);assert.equal(limited.headers.get('retry-after'),'60');
 });
 
 test('client normalization preserves records that resemble demonstration data',async()=>{

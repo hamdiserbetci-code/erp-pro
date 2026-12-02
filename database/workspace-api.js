@@ -17,7 +17,7 @@ export function createWorkspaceApi({store,resolveMembership}){
     if(typeof revision!=="string"||!/^[1-9][0-9]*$/.test(revision)||!payload||typeof payload!=="object"||Array.isArray(payload)) return {status:400,body:{error:"Snapshot and existing revision required"}};
     try { validateHrState(payload); } catch { return {status:400,body:{error:"Invalid HR data"}}; }
     try{
-      const saved=await store.write(workspaceId,payload,revision);
+      const saved=await store.write(workspaceId,payload,revision,{userId:member.userId,role:member.role});
       return {status:200,body:{ok:true,revision:saved.revision}};
     }catch(error){
       if(error.code==="REVISION_CONFLICT") return {status:409,body:{error:"Revision conflict; reload before saving"}};

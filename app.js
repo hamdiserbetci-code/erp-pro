@@ -65,7 +65,7 @@ const baseState = {
   activeTab: "reports",
   demoCleaned: true,
   company: {
-    name: "Atlas Insaat ERP",
+    name: "ERP PRO",
     currency: "TRY",
     numbering: {
       sales: { prefix: "SF", next: 1, padding: 4 },
@@ -210,7 +210,7 @@ function normalizeState(nextState) {
   nextState.progressBills ??= [];
   nextState.activeTab ??= "reports";
   if (nextState.activeTab === "ledger" || nextState.activeTab === "dashboard") nextState.activeTab = "reports";
-  nextState.company ??= { name: "Atlas Insaat ERP", currency: "TRY" };
+  nextState.company ??= { name: "ERP PRO", currency: "TRY" };
   nextState.company.numbering ??= {};
   nextState.company.numbering.sales ??= { prefix: "SF", next: 1, padding: 4 };
   nextState.company.numbering.purchasing ??= { prefix: "AF", next: 1, padding: 4 };
@@ -2336,7 +2336,7 @@ function showAuthScreen() {
         <div class="brand" style="margin-bottom:18px;">
           <div class="brand-mark">A</div>
           <div>
-            <div class="brand-name">Atlas Insaat ERP</div>
+            <div class="brand-name">ERP PRO</div>
               <div class="brand-subtitle">Operasyon ve finans odaklı giriş</div>
           </div>
         </div>
@@ -2373,6 +2373,7 @@ function flash(message, isError = false) {
   const node = document.createElement("div");
   node.className = `flash ${isError ? "error" : "success"}`;
   node.textContent = message;
+  node.setAttribute("role",isError?"alert":"status");
   Object.assign(node.style, {
     position: "fixed",
     right: "20px",
@@ -2781,7 +2782,7 @@ function exportPdf(cardOnly = false) {
     flash("PDF çıktısı için önce bir kart seçin.", true);
     return;
   }
-  const title = printable?.title || "Atlas Insaat ERP";
+  const title = printable?.title || "ERP PRO";
   const body = printable?.html || renderWholePageHtmlForExport();
   const popup = window.open("", "_blank", "width=1200,height=900");
   if (!popup) {
@@ -2854,7 +2855,7 @@ function exportPdf(cardOnly = false) {
           <div class="pdf-header">
             <div>
               <h1>${esc(title)}</h1>
-              <p>Atlas Insaat ERP - operasyon merkezli belge çıktısı</p>
+              <p>ERP PRO - operasyon merkezli belge çıktısı</p>
             </div>
             <div class="pdf-meta">
               <div>${esc(datePretty(todayISO()))}</div>
@@ -5813,7 +5814,7 @@ function renderPnlFromInvoices() {
         <div class="financial-report-brand">
           <div class="financial-report-logo">AE</div>
           <div>
-            <h2>Atlas ERP</h2>
+            <h2>ERP PRO</h2>
             <p>Mali İşler Yönetim Raporu</p>
           </div>
         </div>
