@@ -43,3 +43,11 @@ jobs:
       - run: |
           for file in database/00*.sql; do psql -v ON_ERROR_STOP=1 -f "$file" || exit 1; done
       - run: psql -v ON_ERROR_STOP=1 -f database/test-isolation.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - run: psql -v ON_ERROR_STOP=1 -c "CREATE ROLE erp_ci_runtime LOGIN PASSWORD 'ci-runtime-only' IN ROLE erp_snapshot_runtime;"
+      - run: node database/postgres.integration.js
+        env:
+          DATABASE_URL: postgresql://erp_ci_runtime:ci-runtime-only@localhost:5432/erp_test
