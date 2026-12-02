@@ -1499,3 +1499,24 @@ tr:hover td {
 @media (prefers-reduced-motion: reduce) {
   .nav button { transition: none; }
 }
+
+/* Phase 2: financial table presentation; exports and calculations unchanged. */
+@media screen {
+  .app-shell .table-wrap {
+    max-height: min(65vh, 640px);
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .app-shell .table-wrap table { border-collapse: separate; border-spacing: 0; }
+  .app-shell .table-wrap th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    box-shadow: 0 1px 0 var(--line-strong);
+    white-space: nowrap;
+  }
+  .app-shell .table-wrap td { padding: 8px 10px; font-variant-numeric: tabular-nums; }
+  .app-shell .table-wrap tbody tr:nth-child(even):not(.selected-row) > td { background: #f8fafc; }
+  .app-shell .table-wrap tbody tr:not(.selected-row):hover > td { background: #eef4fa; }
+  .app-shell .table-wrap:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+}
