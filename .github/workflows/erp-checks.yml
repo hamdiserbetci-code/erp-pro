@@ -18,3 +18,28 @@ jobs:
       - run: |
           for file in database/*.js; do node --check "$file" || exit 1; done
       - run: node --test database/*.test.js
+  postgres-isolation:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: erp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d erp_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: erp_test
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for file in database/00*.sql; do psql -v ON_ERROR_STOP=1 -f "$file" || exit 1; done
+      - run: psql -v ON_ERROR_STOP=1 -f database/test-isolation.sql
