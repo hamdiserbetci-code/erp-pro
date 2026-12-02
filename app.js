@@ -1,3 +1,4 @@
+import {renderHrModule,wireHrModule,hrExport} from "./hr-module.js";
 const STORAGE_KEY = "atlas-construction-erp-v1";
 const API_URL = "/api/state";
 const REPORT_FILTER_KEY = "atlas-report-filters-v1";
@@ -7,6 +8,7 @@ const demoProjectCodes = new Set(["REN-2026-04"]);
 const demoReferences = new Set(["SF-0001", "AF-0001", "HAVALE-001", "EFT-002"]);
 
 const navItems = [
+  {id:"hr",label:"Personel ve Bordro",hint:"Personel, puantaj, iscilik"},
   { id: "tax", label: "Vergi / SGK", hint: "Beyan ve ödeme takibi" },
   { id: "control", label: "Kontrol Merkezi", hint: "Günlük vade takibi" },
   { id: "finance", label: "Kasa", hint: "Tahsilat / ödeme" },
@@ -31,7 +33,7 @@ const navGroups = [
   { label: "Yönetim", items: ["control", "tax", "reports", "pnl"] },
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
-  { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
+  { label: "Operasyon", items: ["hr", "warehouse", "projects", "documents", "delivery", "progress"] },
   { label: "Sistem", items: ["users", "security"] },
 ];
 
@@ -103,6 +105,7 @@ const workspaceUi = {
 };
 
 wireActions();
+wireHrModule({getState:()=>state,getRole:()=>currentUser?.user?.role,save:persistState,refresh:render,notify:flash});
 void bootstrap().catch(() => {
   flash("Sunucu verileri okunamadı. Veri güvenliği için kayıt durduruldu; bağlantıyı kontrol edip sayfayı yenileyin.", true);
 });
@@ -2404,6 +2407,7 @@ function downloadTextFile(filename, content, mimeType) {
 }
 
 function buildExcelExport() {
+  if(state.activeTab==="hr")return hrExport(state);
   const stamp = todayISO().replaceAll("-", "");
   switch (state.activeTab) {
     case "reports": {
@@ -2885,7 +2889,7 @@ function render() {
 
 function renderNav() {
   const nav = document.getElementById("nav");
-  const visibleItems = navItems.filter(item => item.id !== "security" || currentUser?.user?.role === "admin");
+  const visibleItems = navItems.filter(item => (item.id !== "hr" || ["admin","accountant"].includes(currentUser?.user?.role))).filter(item => item.id !== "security" || currentUser?.user?.role === "admin");
   const byId = new Map(visibleItems.map((item) => [item.id, item]));
   nav.innerHTML = navGroups
     .map((group, index) => {
@@ -2959,7 +2963,7 @@ function workspaceMeta(tab) {
 }
 
 function decorateWorkspace(tab, html) {
-  if (tab === "control" || tab === "tax" || tab === "security") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
+  if (tab === "control" || tab === "tax" || tab === "security" || tab === "hr") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
   const meta = workspaceMeta(tab);
   return `
     <section class="workspace-shell">
@@ -3218,6 +3222,7 @@ function renderControlCenter() {
 }
 
 function renderTab(tab) {
+  if (tab === "hr") return renderHrModule(state,currentUser?.user?.role);
   if (tab === "control") return renderControlCenter();
   if (tab === "tax") return renderTaxCenter();
   if (tab === "security") return renderSecurityCenter();

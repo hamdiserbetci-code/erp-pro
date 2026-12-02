@@ -35,7 +35,7 @@ test('isolated HTTP: durable full snapshots, revisions, roles and invalid reques
   assert.equal((await request('/api/state',{method:'PUT',headers:{...headers,'if-match':revision},body:'{'})).status,400);
   assert.equal((await request('/api/state',{method:'PUT',headers:{...headers,'if-match':revision},body:'[]'})).status,400);
   assert.equal((await request('/api/state',{method:'PUT',headers:{...headers,origin:'https://untrusted.invalid','if-match':revision},body:'{}'})).status,403);
-  const snapshot={company:{name:'Synthetic company',currency:'TRY',extra:'preserve'},cashBoxes:[{id:'safe-cash',name:'Test',openingBalance:17}],personnel:[{id:'p1',name:'Test'}],invoices:[],purchaseBills:[],customModule:{version:2}};
+  const snapshot={company:{name:'Synthetic company',currency:'TRY',extra:'preserve'},cashBoxes:[{id:'safe-cash',name:'Test',openingBalance:17}],personnel:[{id:'p1',name:'Test',startDate:'2026-01-01'}],invoices:[],purchaseBills:[],customModule:{version:2}};
   const saved=await request('/api/state',{method:'PUT',headers:{...headers,'if-match':revision},body:JSON.stringify(snapshot)});
   assert.equal(saved.status,200);assert.ok(saved.headers.get('etag'));
   const loaded=await (await request('/api/state',{headers})).json();
@@ -47,6 +47,8 @@ test('isolated HTTP: durable full snapshots, revisions, roles and invalid reques
   const user=await request('/api/users',{method:'POST',headers,body:JSON.stringify({username:'readonly',displayName:'Read only',role:'staff',password:'test-staff-password'})});assert.equal(user.status,200);
   const staffLogin=await request('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:'readonly',password:'test-staff-password'})});
   const staffCookie=staffLogin.headers.get('set-cookie').split(';')[0];
+  const staffState=await (await request('/api/state',{headers:{cookie:staffCookie}})).json();
+  assert.equal(Object.hasOwn(staffState,'personnel'),false);assert.equal(Object.hasOwn(staffState,'payroll'),false);assert.equal(Object.hasOwn(staffState,'attendance'),false);
   assert.equal((await request('/api/state',{method:'PUT',headers:{...headers,cookie:staffCookie,'if-match':current},body:'{}'})).status,403);
 });
 

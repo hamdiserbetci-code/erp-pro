@@ -1,3 +1,4 @@
+import {visibleSnapshot,validateHrState} from "./database/hr-state.js";
 import { createServer } from "node:http";
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
 import { readFile, writeFile, mkdir, appendFile, rename } from "node:fs/promises";
@@ -328,7 +329,7 @@ async function dispatchRequest(req, res) {
 
     if (url.pathname === "/api/state" && req.method === "GET") {
       if (!requireSession(req)) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
-      return sendJson(res, 200, await readState());
+      return sendJson(res, 200, visibleSnapshot(await readState(), getSession(req).user.role));
     }
 
     if (url.pathname === "/api/state" && req.method === "PUT") {
@@ -527,13 +528,14 @@ async function handleJsonRequest(req, res) {
 
     if (url.pathname === "/api/state" && req.method === "GET") {
       if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
-      return sendJson(res, 200, await readJsonFile(stateFile, {}));
+      return sendJson(res, 200, visibleSnapshot(await readJsonFile(stateFile, {}), (await getJsonSession(req)).user.role));
     }
 
     if (url.pathname === "/api/state" && req.method === "PUT") {
       if (!(await getJsonSession(req))) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
       const payload = await readJson(req);
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) return sendJson(res, 400, {error:"State must be an object"});
+      try { validateHrState(payload); } catch { return sendJson(res,400,{error:"Invalid HR data"}); }
       await writeJsonFile(stateFile, payload ?? {});
       res.setHeader("ETag", snapshotTag(payload));
       return sendJson(res, 200, { ok: true });
@@ -544,6 +546,7 @@ async function handleJsonRequest(req, res) {
       const payload = await readJson(req);
       const state = await readJsonFile(stateFile, {});
       const next = { ...state, ...payload };
+      try { validateHrState(next); } catch { return sendJson(res,400,{error:"Invalid HR data"}); }
       await writeJsonFile(stateFile, next);
       res.setHeader("ETag", snapshotTag(next));
       return sendJson(res, 200, next);
@@ -975,6 +978,7 @@ async function writeState(state) {
   if (!state || typeof state !== "object" || Array.isArray(state)) {
     const error = new Error("State must be an object"); error.statusCode = 400; throw error;
   }
+  try { validateHrState(state); } catch { const error=new Error("Invalid personnel, attendance or payroll data");error.statusCode=400;throw error; }
   const payload = normalizeExportState(state ?? {});
   db.exec("BEGIN");
   try {
@@ -1041,7 +1045,7 @@ function resolveStatic(pathname) {
   if (pathname === "/") return join(rootDir, "index.html");
   const safePath = pathname.replace(/^\/+/, "");
   if (!safePath || safePath.includes("..")) return "";
-  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html", "workspace-picker.js", "workspace-switch.js", "workspace-preview.html", "hr-preview.html", "database/personnel-model.js", "database/payroll-csv.js", "database/payroll-import.js"]);
+  const publicFiles = new Set(["index.html", "styles.css", "app.js", "kullanim-rehberi.html", "workspace-picker.js", "workspace-switch.js", "workspace-preview.html", "hr-preview.html", "database/personnel-model.js", "database/payroll-csv.js", "database/payroll-import.js", "hr-module.js", "database/hr-state.js"]);
   if (!publicFiles.has(safePath)) return "";
   return join(rootDir, safePath);
 }

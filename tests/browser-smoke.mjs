@@ -39,9 +39,32 @@ try {
     results.push({tab,status:'rendered'});
   }
   assert.deepEqual(await (await context.request.get(base+'/api/state')).json(),initial,'Navigation must not modify financial state');
+  if(tabs.includes('hr')){
+    await page.locator('#nav button[data-tab="hr"]').click();
+    const person=page.locator('form[data-hr-form="person"]');
+    await person.locator('[name="id"]').fill('ci-person');
+    await person.locator('[name="name"]').fill('Synthetic Employee');
+    await person.locator('[name="startDate"]').fill('2026-01-01');
+    async function saveAction(action){const saved=page.waitForResponse(r=>r.url().endsWith('/api/state')&&r.request().method()==='PUT');await action();assert.equal((await saved).status(),200);}
+    await saveAction(()=>person.locator('button').click());
+    await page.locator('[data-hr-period]').fill('2026-12');await page.locator('[data-hr-period]').dispatchEvent('change');
+    const attendance=page.locator('form[data-hr-form="attendance"]');
+    await attendance.locator('[name="date"]').fill('2026-12-01');
+    await saveAction(()=>attendance.locator('button').click());
+    await page.locator('[data-hr-csv]').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from('personId;gross;net;employerPremium;otherEmployerCost;projectId\nci-person;10.000,00;8.000,00;2.000,00;0,00;\n')});
+    await page.locator('[data-hr-import]').waitFor();await saveAction(()=>page.locator('[data-hr-import]').click());
+    const saved=await (await context.request.get(base+'/api/state')).json();
+    assert.equal(saved.personnel[0].id,'ci-person');assert.equal(saved.attendance[0].minutes,480);assert.equal(saved.payroll[0].grossCents,1000000);assert.equal(saved.payroll[0].employerPremiumCents,200000);
+    const exported=page.waitForEvent('download');await page.locator('[data-system-action="excel"]').click();assert.match((await exported).suggestedFilename(),/\.csv$/);
+    await page.reload({waitUntil:'networkidle'});await page.locator('#nav button[data-tab="hr"].active').waitFor();assert.match(await page.locator('#content').innerText(),/Synthetic Employee/);
+    results.push({tab:'hr',status:'personnel, attendance, payroll import and CSV export persisted across reload'});
+  }
   await page.screenshot({path:'test-results/desktop.png',fullPage:true});
   const backup=await context.request.get(base+'/api/backup');assert.equal(backup.status(),200);assert.equal((await backup.json()).format,'atlas-erp-state-backup');
-  await page.locator('#nav button[data-tab="users"]').click();
+  const usersButton=page.locator('#nav button[data-tab="users"]');
+  const usersGroup=usersButton.locator('xpath=ancestor::section[contains(@class,"nav-group")]').locator('[data-nav-group]');
+  if(await usersGroup.getAttribute('aria-expanded')==='false')await usersGroup.click();
+  await usersButton.click();
   await page.locator('#nav button[data-tab="users"].active').waitFor();
   const download=page.waitForEvent('download');
   await page.locator('[data-system-action="export"]').click();

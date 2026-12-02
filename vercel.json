@@ -14,7 +14,8 @@
           "workspace-switch.js",
           "database/*.js",
           "workspace-preview.html",
-          "hr-preview.html"
+          "hr-preview.html",
+          "hr-module.js"
         ]
       }
     }
