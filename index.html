@@ -3,26 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ERP PRO</title>
-    <link rel="stylesheet" href="./styles.css?v=erp-pro-rc-20261203" />
-    <script type="module" defer src="./app.js?v=erp-pro-rc-20261203"></script>
-  <style>
-      .table-search-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
-      .table-search-toolbar label { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; }
-      .table-search-toolbar input, .table-sort-select { min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; }
-      .table-search-toolbar span { margin-left: auto; align-self: center; color: var(--muted); font-size: .8rem; }
-      @media screen { tr.table-search-excluded { display: none; } }
-       .table-search-summary { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; font-variant-numeric: tabular-nums; font-weight: 600; }
-      @media print { .table-search-toolbar, .table-search-summary { display: none !important; } }
-    </style>
+    <title>Atlas ERP</title>
+    <link rel="stylesheet" href="./styles.css?v=card-report-20260503b" />
+    <script type="module" defer src="./app.js?v=card-report-20260503b"></script>
   </head>
   <body>
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark">EP</div>
+          <div class="brand-mark">AE</div>
           <div>
-            <div class="brand-name">ERP PRO</div>
+            <div class="brand-name">Atlas ERP</div>
             <div class="brand-subtitle">Kurumsal İşletme Yönetimi</div>
           </div>
         </div>
@@ -40,7 +31,7 @@
         <header class="topbar">
           <div>
             <div class="eyebrow">Kurumsal ERP Konsolu</div>
-            <h1>Mali İşler Çalışma Alanı</h1>
+            <h1>Finans ve operasyon modülleri tek ekranda yönetilir.</h1>
             <p>
               Modüler çalışma alanları, işlem akışı, cari takip, proje kontrolü ve raporlama
               ekranları kurumsal kullanım için sadeleştirildi.
@@ -52,137 +43,5 @@
     </div>
     <section id="auth-screen" class="auth-screen hidden"></section>
     <aside id="workspace-drawer" class="workspace-drawer hidden" aria-hidden="true"></aside>
-  
-    <script type="module">
-      // View-only search for simple transaction tables; never changes ERP state.
-      const content = document.getElementById("content");
-      const normalize = value => String(value).toLocaleLowerCase("tr-TR").normalize("NFC");
-      function enhanceTables() {
-        for (const wrap of content.querySelectorAll(".table-wrap")) {
-          if (wrap.dataset.searchReady || wrap.closest(".print-doc")) continue;
-          const table = wrap.querySelector(":scope > table");
-          if (!table || table.tBodies.length !== 1 || !table.tHead || table.tHead.rows.length !== 1) continue;
-          const rows = Array.from(table.tBodies[0].rows);
-          const columns = table.tHead.rows[0].cells.length;
-          if (rows.length < 2 || rows.some(row => row.cells.length !== columns ||
-            Array.from(row.cells).some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1))) continue;
-          wrap.dataset.searchReady = "true";
-          wrap.tabIndex = 0;
-          wrap.setAttribute("aria-label", "Kaydırılabilir işlem tablosu");
-          const toolbar = document.createElement("div");
-          toolbar.className = "table-search-toolbar";
-          const label = document.createElement("label");
-          label.textContent = "Tabloda ara";
-          const input = document.createElement("input");
-          input.type = "search";
-          input.placeholder = "Tarih, açıklama, tutar...";
-          input.autocomplete = "off";
-          label.append(input);
-          const count = document.createElement("span");
-          count.setAttribute("role", "status");
-          const reset = document.createElement("button");
-          reset.type = "button";
-          reset.className = "ghost-btn";
-          reset.textContent = "Temizle";
-          const original = rows.map(row => ({row, text: normalize(Array.from(row.cells).filter(cell => !cell.querySelector("button, input, select")).map(cell => cell.textContent).join(" ")), hidden: row.hidden}));
-          const summary = document.createElement("div");
-          summary.className = "table-search-summary";
-          const names = Array.from(table.tHead.rows[0].cells, cell => cell.textContent.trim());
-          const debit = names.indexOf("Borç"), credit = names.indexOf("Alacak");
-          const direction = names.indexOf("Yön"), total = names.indexOf("Tutar");
-          const parseTL = value => {
-            const match = value.trim().match(/^([+-]?)\s*(?:₺\s*([\d.,]+)|([\d.,]+)\s*(?:₺|TL|TRY))$/);
-            if (!match) return null;
-            const digits = match[2] || match[3];
-            if (!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(digits)) return null;
-            const cents = Math.round(Number(digits.replaceAll(".", "").replace(",", ".")) * 100);
-            return Number.isSafeInteger(cents) ? (match[1] === "-" ? -cents : cents) : null;
-          };
-          const mode = debit >= 0 && credit >= 0 ? "cari" :
-            direction >= 0 && total >= 0 && rows.every(row => ["Tahsilat","Ödeme"].includes(row.cells[direction].textContent.trim())) ? "kasa" :
-            direction >= 0 && total >= 0 && rows.every(row => ["Giriş","Çıkış"].includes(row.cells[direction].textContent.trim())) ? "banka" : null;
-          const values = mode ? original.map(item => {
-            const cells = item.row.cells;
-            if (mode === "cari") return [parseTL(cells[debit].textContent), parseTL(cells[credit].textContent)];
-            const amount = parseTL(cells[total].textContent);
-            const incoming = ["Tahsilat","Giriş"].includes(cells[direction].textContent.trim());
-            return amount === null ? [null,null] : incoming ? [amount,0] : [0,amount];
-          }) : [];
-          const validSummary = mode && values.every(pair => pair.every(v => v !== null && v >= 0)) &&
-            Number.isSafeInteger(values.reduce((sum,pair) => sum + pair[0] + pair[1],0));
-          const formatTL = cents => new Intl.NumberFormat("tr-TR",{style:"currency",currency:"TRY"}).format(cents/100);
-          function updateSummary(query) {
-            if (!validSummary) return;
-            let left = 0, right = 0;
-            original.forEach((item,index) => {
-              if (!item.hidden && item.text.includes(query)) { left += values[index][0]; right += values[index][1]; }
-            });
-            const labels = mode === "cari" ? ["Borç","Alacak"] : mode === "kasa" ? ["Tahsilat","Ödeme"] : ["Giriş","Çıkış"];
-            summary.textContent = "Görünen hareketler · " + labels[0] + ": " + formatTL(left) + " | " + labels[1] + ": " + formatTL(right) + " | Net fark: " + formatTL(left-right);
-          }
-          function apply() {
-            const query = normalize(input.value.trim());
-            let visible = 0;
-            for (const item of original) {
-              item.row.classList.toggle("table-search-excluded", !item.hidden && !item.text.includes(query));
-              if (!item.hidden && item.text.includes(query)) visible++;
-            }
-            count.textContent = visible + " / " + original.filter(item => !item.hidden).length + " kayıt";
-            updateSummary(query);
-          }
-          input.addEventListener("input", apply);
-          reset.addEventListener("click", () => { input.value = ""; apply(); input.focus(); });
-          const collator = new Intl.Collator("tr-TR", { numeric: true, sensitivity: "base" });
-          const headers = Array.from(table.tHead.rows[0].cells);
-          const sort = document.createElement("select");
-          sort.setAttribute("aria-label", "Tablo sıralaması");
-          sort.className = "table-sort-select";
-          sort.add(new Option("Varsayılan sıra", ""));
-          const eligible = headers.map((header, index) => {
-            const name = header.textContent.trim();
-            const values = rows.map(row => row.cells[index].textContent.trim());
-            if (!name || /^(seç|işlem|aksiyon)$/i.test(name) ||
-                rows.some(row => row.cells[index].querySelector("button,input,select,a"))) return null;
-            const date = value => {
-              const m = value.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-              if (m) return Number(m[3] + m[2] + m[1]);
-              if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return Number(value.replaceAll("-", ""));
-              const tr = value.toLocaleLowerCase("tr-TR").match(/^(\d{1,2})\s+(oca|şub|mar|nis|may|haz|tem|ağu|eyl|eki|kas|ara)\.?\s+(\d{4})$/);
-              if (tr) return Number(tr[3])*10000 + (["oca","şub","mar","nis","may","haz","tem","ağu","eyl","eki","kas","ara"].indexOf(tr[2])+1)*100 + Number(tr[1]);
-              return NaN;
-            };
-            const amount = value => {
-              const clean = value.replace(/\s/g, "").replace(/^(TRY|TL|₺)|(?:TRY|TL|₺)$/g, "");
-              if (!/^[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?$/.test(clean)) return NaN;
-              return Number(clean.replaceAll(".", "").replace(",", "."));
-            };
-            const parser = values.every(v => Number.isFinite(date(v))) ? date :
-              values.every(v => Number.isFinite(amount(v))) ? amount : null;
-            sort.add(new Option(name + " ↑", index + ":asc"));
-            sort.add(new Option(name + " ↓", index + ":desc"));
-            return { index, parser };
-          });
-          sort.addEventListener("change", () => {
-            const [column, direction] = sort.value.split(":");
-            const config = sort.value ? eligible[Number(column)] : null;
-            const ordered = rows.map((row, index) => ({row, index}));
-            if (config) ordered.sort((a, b) => {
-              const av = a.row.cells[config.index].textContent.trim();
-              const bv = b.row.cells[config.index].textContent.trim();
-              const result = config.parser ? config.parser(av) - config.parser(bv) : collator.compare(av, bv);
-              return (direction === "desc" ? -result : result) || a.index - b.index;
-            });
-            for (const item of ordered) table.tBodies[0].append(item.row);
-          });
-          toolbar.append(label, reset, sort, count);
-          wrap.before(toolbar);
-          if (validSummary) wrap.after(summary);
-          apply();
-        }
-      }
-      new MutationObserver(enhanceTables).observe(content, {childList: true, subtree: true});
-      enhanceTables();
-    </script>
-
   </body>
 </html>

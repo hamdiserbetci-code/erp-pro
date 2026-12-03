@@ -1,7 +1,3 @@
-import {renderManagement,wireManagement,managementSheets,resetManagementModule} from "./management-module.js";
-import {createFirmSession} from "./firm-session.js";
-import {buildXlsx} from "./xlsx-export.js";
-import {renderHrModule,wireHrModule,hrExport,hrWorkbookSheets,resetHrModule} from "./hr-module.js";
 const STORAGE_KEY = "atlas-construction-erp-v1";
 const API_URL = "/api/state";
 const REPORT_FILTER_KEY = "atlas-report-filters-v1";
@@ -11,10 +7,6 @@ const demoProjectCodes = new Set(["REN-2026-04"]);
 const demoReferences = new Set(["SF-0001", "AF-0001", "HAVALE-001", "EFT-002"]);
 
 const navItems = [
-  {id:"management",label:"Mali Denetim",hint:"Birlesik mali kontrol ve mizan"},
-  {id:"hr",label:"Personel ve Bordro",hint:"Personel, puantaj, iscilik"},
-  { id: "tax", label: "Vergi / SGK", hint: "Beyan ve ödeme takibi" },
-  { id: "control", label: "Kontrol Merkezi", hint: "Günlük vade takibi" },
   { id: "finance", label: "Kasa", hint: "Tahsilat / ödeme" },
   { id: "warehouse", label: "Stok", hint: "Depo ve malzeme" },
   { id: "bank", label: "Banka", hint: "Hareket ve hesap" },
@@ -29,16 +21,15 @@ const navItems = [
   { id: "pnl", label: "Kar Zarar", hint: "Performans" },
   { id: "plans", label: "Ödeme Planı", hint: "Vadeler" },
   { id: "reports", label: "Raporlar", hint: "Filtreli çıktı" },
-  { id: "security", label: "Veri Güvenliği", hint: "Yedekleme ve doğrulama" },
   { id: "users", label: "Kullanıcılar", hint: "Yetki ve parola" },
 ];
 
 const navGroups = [
-  { label: "Yönetim", items: ["control", "tax", "reports", "management", "pnl"] },
+  { label: "Yönetim", items: ["reports", "pnl"] },
   { label: "Finans", items: ["finance", "bank", "checks", "plans"], nested: true },
   { label: "Ticari İşlemler", items: ["sales", "purchasing", "partners"] },
-  { label: "Operasyon", items: ["hr", "warehouse", "projects", "documents", "delivery", "progress"] },
-  { label: "Sistem", items: ["users", "security"] },
+  { label: "Operasyon", items: ["warehouse", "projects", "documents", "delivery", "progress"] },
+  { label: "Sistem", items: ["users"] },
 ];
 
 const accountCatalog = [
@@ -65,7 +56,7 @@ const baseState = {
   activeTab: "reports",
   demoCleaned: true,
   company: {
-    name: "ERP PRO",
+    name: "Atlas Insaat ERP",
     currency: "TRY",
     numbering: {
       sales: { prefix: "SF", next: 1, padding: 4 },
@@ -96,9 +87,6 @@ let state = clone(baseState);
 let currentUser = null;
 let users = [];
 let appActionsWired = false;
-const firmSession=createFirmSession();
-let stateRevision = null;
-let saveQueue = Promise.resolve();
 const workspaceUi = {
   viewByTab: {},
   selectedByTab: {},
@@ -110,16 +98,9 @@ const workspaceUi = {
 };
 
 wireActions();
-wireManagement({refresh:render,notify:flash});
-wireHrModule({getState:()=>state,getRole:()=>currentUser?.user?.role,save:persistState,refresh:render,notify:flash});
-void bootstrap().catch(() => {
-  flash("Sunucu verileri okunamadı. Veri güvenliği için kayıt durduruldu; bağlantıyı kontrol edip sayfayı yenileyin.", true);
-});
+void bootstrap();
 
 async function bootstrap() {
-  resetManagementModule();resetHrModule();
-  await firmSession.initialize();
-  if(firmSession.previewOnly && !document.getElementById("preview-notice")){const notice=document.createElement("div");notice.id="preview-notice";notice.className="preview-notice";notice.setAttribute("role","status");notice.textContent="TEST ORTAMI - Eski panelden bagimsizdir. Gercek mali veri girmeyin; deneme kayitlari kalici degildir.";document.body.prepend(notice);}
   currentUser = await fetchMe();
   if (!currentUser?.authenticated) {
     showAuthScreen();
@@ -128,17 +109,24 @@ async function bootstrap() {
 
   hideAuthScreen();
   state = await loadState();
+  try {
+    seedIfEmpty();
+    syncMissingInvoiceJournals();
+  } catch (error) {
+    console.error("Açılış veri kontrolü tamamlanamadı.", error);
+  }
   users = currentUser?.user?.role === "admin" ? await fetchUsers() : [];
+  await persistState();
   render();
 }
 
 function todayISO() {
-  return new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  return new Date().toISOString().slice(0, 10);
 }
 
 function addDays(dateISO, days) {
-  const date = new Date(`${dateISO}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
+  const date = new Date(`${dateISO}T00:00:00`);
+  date.setDate(date.getDate() + days);
   return date.toISOString().slice(0, 10);
 }
 
@@ -185,7 +173,18 @@ function nextSeriesNumber(kind) {
 
 async function loadState() {
   const remote = await fetchState();
-  return normalizeState({ ...clone(baseState), ...remote });
+  if (remote && Object.keys(remote).length > 0) {
+    return normalizeState({ ...clone(baseState), ...remote });
+  }
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return clone(baseState);
+    const parsed = JSON.parse(raw);
+    return normalizeState({ ...clone(baseState), ...parsed });
+  } catch {
+    return clone(baseState);
+  }
 }
 
 function clone(value) {
@@ -211,12 +210,13 @@ function normalizeState(nextState) {
   nextState.progressBills ??= [];
   nextState.activeTab ??= "reports";
   if (nextState.activeTab === "ledger" || nextState.activeTab === "dashboard") nextState.activeTab = "reports";
-  nextState.company ??= { name: "ERP PRO", currency: "TRY" };
+  nextState.company ??= { name: "Atlas Insaat ERP", currency: "TRY" };
   nextState.company.numbering ??= {};
   nextState.company.numbering.sales ??= { prefix: "SF", next: 1, padding: 4 };
   nextState.company.numbering.purchasing ??= { prefix: "AF", next: 1, padding: 4 };
   nextState.company.numbering.delivery ??= { prefix: "IRS", next: 1, padding: 4 };
   nextState.company.numbering.progress ??= { prefix: "HAK", next: 1, padding: 4 };
+  removeDemoRecords(nextState);
   return nextState;
 }
 
@@ -238,7 +238,7 @@ function removeDemoRecords(nextState) {
   nextState.invoices = (nextState.invoices || []).filter((invoice) => !demoInvoiceIds.has(invoice.id));
   nextState.purchaseBills = (nextState.purchaseBills || []).filter((bill) => !demoBillIds.has(bill.id));
   nextState.journalEntries = (nextState.journalEntries || []).filter(
-    (entry) => !demoPartnerIds.has(entry.partnerId) && !demoProjectIds.has(entry.projectId) && !demoReferences.has(entry.reference),
+    (entry) => !demoPartnerIds.has(entry.partnerId) && !demoProjectIds.has(entry.projectId) && !demoReferences.has(entry.reference) && entry.source !== "opening_balance",
   );
   nextState.paymentPlans = (nextState.paymentPlans || []).filter(
     (plan) => !demoPartnerIds.has(plan.partnerId) && !demoProjectIds.has(plan.projectId) && !demoInvoiceIds.has(plan.sourceId) && !demoBillIds.has(plan.sourceId),
@@ -249,49 +249,30 @@ function removeDemoRecords(nextState) {
   nextState.demoCleaned = true;
 }
 
-function persistState() {
-  firmSession.markDirty();
-  const snapshot = JSON.stringify(state);
-  const pending = saveQueue.then(() => saveSnapshot(snapshot));
-  saveQueue = pending.catch(() => false);
-  return pending;
-}
-
-async function saveSnapshot(snapshot) {
+async function persistState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   try {
-    if(firmSession.enabled)return await firmSession.save(JSON.parse(snapshot));
-    localStorage.setItem(STORAGE_KEY, snapshot);
-    if (!stateRevision) throw new Error("Sunucu sürümü eksik");
-    const response = await fetch(API_URL, {
+    await fetch(API_URL, {
       method: "PUT",
-      headers: { "content-type": "application/json", "If-Match": stateRevision },
-      body: snapshot,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(state),
     });
-    if (response.status === 412) {
-      stateRevision = null;
-      throw new Error("Başka bir oturum kayıtları değiştirdi");
-    }
-    if (!response.ok) throw new Error("Sunucu kaydı başarısız: " + response.status);
-    stateRevision = response.headers.get("ETag");
   } catch {
-    flash("Değişiklikler sunucuya kaydedilemedi. Bu cihazdaki kopya korundu; sayfayı kapatmadan tekrar kaydedin.", true);
-    return false;
+    // Offline fallback remains in localStorage.
   }
-  return true;
 }
 
 async function fetchState() {
-  if(firmSession.enabled)return firmSession.read();
-  const response = await fetch(API_URL, {cache:"no-store"});
-  if (!response.ok) throw new Error("State unavailable");
-  const snapshot = await response.json();
-  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("Invalid snapshot");
-  stateRevision = response.headers.get("ETag");
-  return snapshot;
+  try {
+    const response = await fetch(API_URL);
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
 }
 
 async function fetchMe() {
-  if(firmSession.enabled)return firmSession.me();
   try {
     const response = await fetch("/api/me");
     if (!response.ok) return { authenticated: false };
@@ -302,7 +283,6 @@ async function fetchMe() {
 }
 
 async function login(username, password) {
-  if(firmSession.enabled)return firmSession.login(username,password);
   const response = await fetch("/api/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -314,13 +294,10 @@ async function login(username, password) {
 }
 
 async function logout() {
-  resetManagementModule();resetHrModule();
-  if(firmSession.enabled)return firmSession.logout();
   await fetch("/api/logout", { method: "POST" });
 }
 
 async function fetchUsers() {
-  if(firmSession.enabled)return [];
   const response = await fetch("/api/users");
   if (!response.ok) return [];
   const body = await response.json();
@@ -1350,15 +1327,6 @@ function addProject(payload) {
 }
 
 function addDocument(payload) {
-  if (payload.taxCompany) {
-    const company = payload.taxCompany, period = payload.taxPeriod, kind = payload.taxKind, stage = payload.taxStage;
-    if (!["BİNYAPI","ETM"].includes(company) || !/^\d{4}-(?:0[1-9]|1[0-2]|Q[1-4]|Y)$/.test(period) ||
-        !["KDV","KDV-2","MUHSGK","SGK primi","Geçici vergi","Kurumlar vergisi","Diğer"].includes(kind) ||
-        !["Beyanname","Tahakkuk","Ödeme"].includes(stage)) throw new Error("Firma, dönem veya yükümlülük bilgisi geçersiz.");
-    const reference = [company,period,kind,stage].join(" | ");
-    if (state.documents.some(d=>d.id!==payload.id && ["vergi","sgk"].includes(d.type) && d.relatedId===reference)) throw new Error("Bu yükümlülük görevi zaten kayıtlı.");
-    payload = {...payload, relatedId:reference, title:kind+" - "+stage, type:kind==="SGK primi"?"sgk":"vergi"};
-  }
   upsertById(state.documents, {
     id: payload.id || uid("doc"),
     createdAt: payload.createdAt || todayISO(),
@@ -1870,99 +1838,8 @@ function round2(value) {
 }
 
 function wireActions() {
-  // Template selection only populates the draft; no record is created until submission.
   if (appActionsWired) return;
   appActionsWired = true;
-  document.addEventListener("click", async event=>{
-    const button=event.target.closest("[data-audit-load]");
-    if(!button || currentUser?.user?.role!=="admin") return;
-    const target=document.querySelector("[data-audit-results]");
-    if(!target) return;
-    button.disabled=true;
-    target.textContent="İşlem geçmişi yükleniyor...";
-    try{
-      const response=await fetch("/api/audit",{credentials:"same-origin",cache:"no-store"});
-      if(!response.ok) throw new Error("İşlem geçmişi alınamadı.");
-      const data=await response.json();
-      const events=Array.isArray(data.events)?data.events:[];
-      const labels={"/api/state":"Veri güncelleme","/api/bootstrap":"Başlangıç verisi","/api/reset":"Sıfırlama","/api/users":"Kullanıcı yönetimi","/api/users/password":"Kullanıcı parolası","/api/me/password":"Parola değiştirme","/api/backup":"Yedek indirme"};
-      target.innerHTML=`<p>${data.durable?"Dosya tabanlı günlük; kayıt garantisi yoktur.":"Geçici ortam: günlük kalıcı değildir."}</p>
-      <div class="form-grid three"><div class="field"><label>Başlangıç tarihi</label><input type="date" data-audit-from></div><div class="field"><label>Bitiş tarihi</label><input type="date" data-audit-to></div>
-      <div class="field"><label>Kullanıcı kimliği</label><input data-audit-user></div>
-      <div class="field"><label>İşlem</label><select data-audit-path><option value="">Tümü</option>${Object.entries(labels).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></div>
-      <div class="field"><label>Sonuç</label><select data-audit-status><option value="">Tümü</option><option value="ok">Başarılı</option><option value="error">Başarısız</option></select></div></div>
-      <p data-audit-count role="status"></p><div class="table-wrap"><table><thead><tr><th>Tarih / saat (TSİ)</th><th>Kullanıcı</th><th>Rol</th><th>İşlem</th><th>HTTP</th></tr></thead><tbody data-audit-body></tbody></table></div>`;
-      const q=k=>target.querySelector("[data-audit-"+k+"]");
-      const date=e=>{const d=new Date(e.at);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(d):"";};
-      const renderRows=()=>{
-        const rows=events.filter(e=>{const day=date(e).slice(0,10),ok=e.status>=200&&e.status<300;return (!q("from").value||day>=q("from").value)&&(!q("to").value||day<=q("to").value)&&(!q("user").value||String(e.actor?.id??"").includes(q("user").value.trim()))&&(!q("path").value||e.path===q("path").value)&&(!q("status").value||(q("status").value==="ok"?ok:!ok));});
-        q("count").textContent=rows.length+" / "+events.length+" işlem";
-        q("body").innerHTML=rows.map(e=>`<tr><td>${esc(date(e)||"-")}</td><td>${esc(e.actor?.id??"-")}</td><td>${esc(e.actor?.role??"-")}</td><td>${esc((labels[e.path]||e.path)+" / "+e.method)}</td><td>${esc(e.status)} · ${e.status>=200&&e.status<300?"Başarılı":"Başarısız"}</td></tr>`).join("")||'<tr><td colspan="5">Kayıt yok.</td></tr>';
-      };
-      for(const key of ["from","to","user","path","status"]) q(key).addEventListener("input",renderRows);
-      renderRows();
-    }catch(error){target.textContent=error.message;}finally{button.disabled=false;}
-  });
-
-  document.addEventListener("change", async event => {
-    if (!event.target.matches("[data-backup-validate]") || currentUser?.user?.role !== "admin") return;
-    const input=event.target, file=input.files?.[0], output=document.getElementById("backup-validation-result");
-    if (!file || !output) return;
-    try {
-      if(file.size>50*1024*1024) throw new Error("Dosya 50 MB sınırını aşıyor.");
-      const data=JSON.parse(await file.text());
-      if(data?.format!=="atlas-erp-state-backup" || data.version!==1 || !data.state || typeof data.state!=="object" || Array.isArray(data.state)) throw new Error("Desteklenen yedek biçimi değil.");
-      const keys=Object.keys(baseState).filter(k=>Array.isArray(baseState[k]));
-      const invalid=keys.filter(k=>!Array.isArray(data.state[k]));
-      if(invalid.length) throw new Error("Eksik veya geçersiz kayıt listeleri: "+invalid.join(", "));
-      const response=await fetch("/api/state",{credentials:"same-origin",cache:"no-store"});
-      if(!response.ok) throw new Error("Sunucu kayıtları okunamadı.");
-      const live=await response.json();
-      const lines=["Yedek tarihi: "+String(data.createdAt||"Belirsiz"),"Mevcut / Yedek / Fark"];
-      const warnings=[];
-      for(const k of keys){
-        if(!Array.isArray(live[k])) throw new Error("Sunucu kayıt listesi eksik: "+k);
-        const rows=data.state[k], ids=new Set();
-        for(const row of rows){
-          if(!row || typeof row!=="object" || Array.isArray(row)){warnings.push(k+": geçersiz kayıt");continue;}
-          if(row.id===undefined || row.id===null || row.id===""){warnings.push(k+": kimliksiz kayıt");continue;}
-          const id=String(row.id);
-          if(ids.has(id)) warnings.push(k+": mükerrer kimlik");
-          ids.add(id);
-        }
-        const diff=rows.length-live[k].length;
-        lines.push(k+": "+live[k].length+" / "+rows.length+" / "+(diff>0?"+":"")+diff);
-      }
-      const audit = auditBackupFinancialState(data.state);
-      lines.push("Mali kontrol bulgusu: "+audit.length);
-      warnings.push(...audit);
-      if(data.state.company?.name!==live.company?.name) warnings.push("Firma adı farklı veya eksik.");
-      if(data.state.company?.currency!==live.company?.currency) warnings.push("Para birimi farklı veya eksik.");
-      output.textContent=(warnings.length?"Uyarılar mevcut.":"Yapısal karşılaştırma tamamlandı.")+"\n"+lines.join("\n")+"\n"+warnings.slice(0,30).join("\n")+"\nMuhasebe bütünlüğü doğrulanmadı; hiçbir kayıt değiştirilmedi.";
-
-    } catch(error) { output.textContent="Ön kontrol başarısız: "+error.message; }
-  });
-
-  document.addEventListener("change", event => {
-    const select = event.target.closest("[data-tax-template]");
-    if (!select || state.activeTab !== "tax" || !select.value) return;
-    const record = state.documents.find(d=>d.id===select.value);
-    const form = document.querySelector('#content form[data-form="document"]');
-    if (!record || !form) return;
-    const [company,period,kind,stage] = (record.relatedId||"").split(" | ");
-    if (!company || !period || !kind || !stage) return;
-    form.elements.taxCompany.value=company;
-    form.elements.taxKind.value=kind;
-    form.elements.taxStage.value=stage;
-    form.elements.taxPeriod.value="";
-    form.elements.dueDate.value="";
-    form.elements.status.value="bekliyor";
-    form.elements.notes.value="";
-    form.elements.owner.value=record.owner||"Muhasebe";
-    select.value="";
-    form.elements.taxPeriod.focus();
-  });
-
 
   document.getElementById("nav").addEventListener("click", async (event) => {
     const groupToggle = event.target.closest("[data-nav-group]");
@@ -1979,6 +1856,7 @@ function wireActions() {
     state.activeTab = button.dataset.tab;
     const group = navGroups.find((item) => item.items.includes(state.activeTab));
     if (group) workspaceUi.openNavGroups[group.label] = true;
+    await persistState();
     render();
   });
 
@@ -2052,7 +1930,7 @@ function wireActions() {
       const wasEdit = Boolean(data.id);
       if (action === "progress-bill") workspaceUi.progressFormOpen = false;
       if (wasEdit) clearEdit();
-      if (!(await persistState())) { render(); return; }
+      await persistState();
       render();
       form.reset();
       flash(
@@ -2083,7 +1961,11 @@ function wireActions() {
     if (systemButton) {
       const action = systemButton.dataset.systemAction;
       if (action === "seed") {
-        flash("Mali kayit guvenligi icin demo sifirlama kapatildi.", true);
+        state = clone(baseState);
+        localStorage.removeItem(STORAGE_KEY);
+        seedIfEmpty();
+        await persistState();
+        render();
         return;
       }
       if (action === "export") {
@@ -2230,7 +2112,7 @@ function wireActions() {
       if (!confirm("Bu kart silinsin mi? Bu işlem geri alınamaz.")) return;
       config.deleteCard(cardDelete.dataset.cardDelete);
       clearEdit();
-      if (!(await persistState())) { render(); return; }
+      await persistState();
       render();
       flash("Kart silindi.");
       return;
@@ -2243,7 +2125,7 @@ function wireActions() {
       if (!confirm("Bu hareket silinsin mi? Bu işlem geri alınamaz.")) return;
       config.deleteMovement(movementDelete.dataset.movementDelete);
       clearEdit();
-      if (!(await persistState())) { render(); return; }
+      await persistState();
       render();
       flash("Hareket silindi.");
       return;
@@ -2262,7 +2144,7 @@ function wireActions() {
     if (progressApprove) {
       try {
         const invoice = approveProgressBill(progressApprove.dataset.progressApprove);
-        if (!(await persistState())) { render(); return; }
+        await persistState();
         render();
         flash(`Hakediş onaylandı ve ${invoice.number} numaralı satış faturasına çevrildi.`);
       } catch (error) {
@@ -2337,12 +2219,12 @@ function showAuthScreen() {
         <div class="brand" style="margin-bottom:18px;">
           <div class="brand-mark">A</div>
           <div>
-            <div class="brand-name">ERP PRO</div>
+            <div class="brand-name">Atlas Insaat ERP</div>
               <div class="brand-subtitle">Operasyon ve finans odaklı giriş</div>
           </div>
         </div>
         <h2>Oturum aç</h2>
-        <p>Kullanici adi ve yoneticinizin belirledigi parola ile oturum acin.</p>
+        <p>Sisteme erişmek için kullanıcı adı ve parolanızı girin. İlk kurulumda varsayılan kullanıcı hazırdır.</p>
         <form class="stack" data-form="login">
           <div class="field">
             <label>Kullanıcı adı</label>
@@ -2374,7 +2256,6 @@ function flash(message, isError = false) {
   const node = document.createElement("div");
   node.className = `flash ${isError ? "error" : "success"}`;
   node.textContent = message;
-  node.setAttribute("role",isError?"alert":"status");
   Object.assign(node.style, {
     position: "fixed",
     right: "20px",
@@ -2404,8 +2285,7 @@ function exportState() {
 }
 
 function csvEscape(value) {
-  const raw = String(value ?? "");
-  const text = typeof value === "string" && /^[\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
+  const text = String(value ?? "");
   if (/[",\n\r;]/.test(text)) {
     return `"${text.replaceAll('"', '""')}"`;
   }
@@ -2425,8 +2305,6 @@ function downloadTextFile(filename, content, mimeType) {
 }
 
 function buildExcelExport() {
-  if(state.activeTab==="management"){const {sheets}=managementSheets(state,{today:todayISO(),chart:accountCatalog});return {filename:"mali-denetim.xlsx",headers:sheets[0].headers,rows:sheets[0].rows};}
-  if(state.activeTab==="hr")return hrExport(state);
   const stamp = todayISO().replaceAll("-", "");
   switch (state.activeTab) {
     case "reports": {
@@ -2771,10 +2649,12 @@ function exportExcel(cardOnly = false) {
     flash("Excel çıktısı için önce bir kart seçin.", true);
     return;
   }
-  const sheets = state.activeTab === "management" ? managementSheets(state,{today:todayISO(),chart:accountCatalog}).sheets : state.activeTab === "hr" ? hrWorkbookSheets(state) : [{name:"Rapor",headers:exportData.headers,rows:exportData.rows}];
-  const workbook = buildXlsx(sheets);
-  downloadTextFile(exportData.filename.replace(/\.csv$/i,".xlsx"), workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  flash("Excel dosyasi indirildi.");
+  const csv = [
+    exportData.headers.map(csvEscape).join(";"),
+    ...exportData.rows.map((row) => row.map(csvEscape).join(";")),
+  ].join("\r\n");
+  downloadTextFile(exportData.filename, csv, "text/csv;charset=utf-8;");
+  flash("Excel uyumlu CSV indirildi.");
 }
 
 function exportPdf(cardOnly = false) {
@@ -2783,7 +2663,7 @@ function exportPdf(cardOnly = false) {
     flash("PDF çıktısı için önce bir kart seçin.", true);
     return;
   }
-  const title = printable?.title || "ERP PRO";
+  const title = printable?.title || "Atlas Insaat ERP";
   const body = printable?.html || renderWholePageHtmlForExport();
   const popup = window.open("", "_blank", "width=1200,height=900");
   if (!popup) {
@@ -2856,7 +2736,7 @@ function exportPdf(cardOnly = false) {
           <div class="pdf-header">
             <div>
               <h1>${esc(title)}</h1>
-              <p>ERP PRO - operasyon merkezli belge çıktısı</p>
+              <p>Atlas Insaat ERP - operasyon merkezli belge çıktısı</p>
             </div>
             <div class="pdf-meta">
               <div>${esc(datePretty(todayISO()))}</div>
@@ -2906,7 +2786,7 @@ function render() {
 
 function renderNav() {
   const nav = document.getElementById("nav");
-  const visibleItems = navItems.filter(item=>!firmSession.enabled || !["users","security"].includes(item.id)).filter(item => (item.id !== "hr" || ["admin","accountant"].includes(currentUser?.user?.role))).filter(item => item.id !== "security" || currentUser?.user?.role === "admin");
+  const visibleItems = navItems;
   const byId = new Map(visibleItems.map((item) => [item.id, item]));
   nav.innerHTML = navGroups
     .map((group, index) => {
@@ -2914,7 +2794,7 @@ function renderNav() {
       if (!groupItems.length) return "";
       const key = group.label;
       const hasActive = groupItems.some((item) => item.id === state.activeTab);
-      const isOpen = workspaceUi.openNavGroups[key] ?? hasActive;
+      const isOpen = workspaceUi.openNavGroups[key] ?? false;
       return `
         <section class="nav-group ${isOpen ? "open" : ""}">
           <button type="button" class="nav-group-toggle ${group.nested ? "nav-parent-title" : ""}" data-nav-group="${esc(key)}" aria-expanded="${isOpen ? "true" : "false"}">
@@ -2956,17 +2836,7 @@ function renderTopbarUser() {
   userBadge.innerHTML = currentUser?.user
     ? `<span class="pill">Aktif kullanıcı: ${esc(currentUser.user.display_name)} (${esc(currentUser.user.role)})</span>`
     : "";
-  if(firmSession.enabled)userBadge.innerHTML+=`<label>Firma <select data-firm-switch>${firmSession.workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===firmSession.activeId?"selected":""}>${esc(w.id)} (${esc(w.role)})</option>`).join("")}</select></label><button type="button" class="workspace-action" data-system-action="logout">Cikis</button>`;
 }
-
-document.addEventListener("input",event=>{if(event.target.closest("form[data-hr-form],form[data-form]:not([data-form=login]):not([data-form=report-filter])"))firmSession.markDirty();});
-document.addEventListener("change",async event=>{
-  if(!event.target.matches("[data-firm-switch]"))return;
-  const select=event.target;select.disabled=true;
-  try {await saveQueue;const next=await firmSession.select(select.value);state=normalizeState({...clone(baseState),...next.state});currentUser.user.role=next.role;workspaceUi.selectedByTab={};workspaceUi.editingByTab={};resetHrModule();resetManagementModule();render();}
-  catch(error){select.value=firmSession.activeId;flash(error.message,true);}
-  finally{select.disabled=false;}
-});
 
 function workspaceMeta(tab) {
   const map = {
@@ -2990,7 +2860,6 @@ function workspaceMeta(tab) {
 }
 
 function decorateWorkspace(tab, html) {
-  if (tab === "control" || tab === "tax" || tab === "security" || tab === "hr" || tab === "management") return `<section class="workspace-shell"><div class="workspace-body">${html}</div></section>`;
   const meta = workspaceMeta(tab);
   return `
     <section class="workspace-shell">
@@ -3101,159 +2970,7 @@ function renderMetrics() {
   metricsNode.innerHTML = "";
 }
 
-function renderControlCalendar(today, plans) {
-  const validDate = value => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
-    const date = new Date(value + "T00:00:00Z");
-    return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
-  };
-  const events = [
-    ...plans.map(p => ({date:p.dueDate,title:p.title || "-",kind:p.direction === "receivable" ? "Tahsilat" : "Ödeme",owner:p.partnerName || "-",amount:money(planOpenAmount(p))})),
-    ...state.documents.filter(d => d.status !== "tamam").map(d => ({date:d.dueDate,title:d.title || "-",kind:"Evrak",owner:d.owner || "-",amount:"—"}))
-  ];
-  const buckets = [
-    {label:"Gecikmiş",match:n=>n<0},
-    {label:"Bugün",match:n=>n===0},
-    {label:"1–5 gün",match:n=>n>=1&&n<=5},
-    {label:"6–7 gün",match:n=>n>=6&&n<=7},
-    {label:"8–30 gün",match:n=>n>=8&&n<=30}
-  ];
-  const dated = events.filter(e=>validDate(e.date)).map(e=>({...e,days:Math.round((Date.parse(e.date)-Date.parse(today))/86400000)})).sort((a,b)=>a.days-b.days);
-  return `<section class="panel" style="padding:16px;margin-top:14px">
-    <div class="section-label">İş takvimi</div>
-    <h3 class="section-title">Vade ve evrak hatırlatmaları</h3>
-    <p class="section-subtitle">Açık ödeme planları ve tamamlanmamış evraklar. Uyarılar ekran açıldığında hesaplanır; otomatik bildirim gönderilmez.</p>
-    <div class="report-summary-grid">${buckets.map(b=>`<article><span>${esc(b.label)}</span><strong>${dated.filter(e=>b.match(e.days)).length}</strong></article>`).join("")}<article><span>Geçersiz / eksik tarih</span><strong>${events.length-dated.length}</strong></article></div>
-    ${buckets.map(b=>{
-      const list=dated.filter(e=>b.match(e.days));
-      return `<details ${b.label==="Gecikmiş"||b.label==="Bugün"?"open":""} style="margin:10px 0"><summary style="cursor:pointer;font-weight:700">${esc(b.label)} · ${list.length} kayıt</summary><div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Tarih</th><th>İş</th><th>Tür</th><th>Cari / sorumlu</th><th>Açık tutar</th></tr></thead><tbody>${list.length?list.map(e=>`<tr><td>${esc(e.date)}</td><td>${esc(e.title)}</td><td>${esc(e.kind)}</td><td>${esc(e.owner)}</td><td>${esc(e.amount)}</td></tr>`).join(""):'<tr><td colspan="5">Kayıt yok.</td></tr>'}</tbody></table></div></details>`;
-    }).join("")}
-  </section>`;
-}
-
-function renderCashProjection(today, plans) {
-  const valid = value => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
-    const d = new Date(value + "T00:00:00Z");
-    return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === value;
-  };
-  const end = new Date(Date.parse(today) + 29 * 86400000).toISOString().slice(0,10);
-  const eligible = plans.filter(p => valid(p.dueDate) && p.dueDate >= today && p.dueDate <= end);
-  const buckets = Array.from({length:30},(_,i)=>({date:new Date(Date.parse(today)+i*86400000).toISOString().slice(0,10),incoming:0,outgoing:0}));
-  const byDate = new Map(buckets.map(d=>[d.date,d]));
-  for (const p of eligible) {
-    const row=byDate.get(p.dueDate);
-    const amount=Math.round(planOpenAmount(p)*100);
-    if(p.direction==="receivable") row.incoming+=amount;
-    else row.outgoing+=amount;
-  }
-  let cumulative=0, minimum=0;
-  const rows=buckets.map(d=>{
-    const net=d.incoming-d.outgoing;
-    cumulative+=net;
-    minimum=Math.min(minimum,cumulative);
-    return {...d,net,cumulative};
-  });
-  const incoming=rows.reduce((n,d)=>n+d.incoming,0), outgoing=rows.reduce((n,d)=>n+d.outgoing,0);
-  const fmt=n=>money(n/100);
-  return `<section class="panel" style="padding:16px;margin-top:14px">
-    <div class="section-label">Finansal öngörü</div><h3 class="section-title">30 günlük planlanan nakit akışı</h3>
-    <p class="section-subtitle">${esc(today)} – ${esc(end)} · Açılış bakiyesi dahil değildir. Gecikmiş ve geçersiz vadeler kapsam dışıdır. Tahsilatların vadesinde gerçekleştiği varsayılır.</p>
-    <div class="report-summary-grid">
-    ${[["Beklenen tahsilat",incoming],["Planlanan ödeme",outgoing],["Net plan farkı",incoming-outgoing],["En yüksek birikimli plan açığı",-minimum]].map(([label,value])=>`<article><span>${esc(label)}</span><strong>${esc(fmt(value))}</strong></article>`).join("")}
-    </div>
-    <p class="section-subtitle">${minimum<0?"Uyarı: Planlanan ödemeler bazı günlerde birikimli tahsilatları aşıyor. Mevcut banka ve kasa bakiyeleri ayrıca kontrol edilmeli.":"Planlanan akışta birikimli negatif fark görünmüyor; bu ödeme gücü garantisi değildir."}</p>
-    <div class="table-wrap"><table><thead><tr><th>Tarih</th><th>Tahsilat</th><th>Ödeme</th><th>Net fark</th><th>Birikimli plan farkı</th></tr></thead><tbody>
-    ${rows.map(d=>`<tr><td>${esc(d.date)}</td><td>${esc(fmt(d.incoming))}</td><td>${esc(fmt(d.outgoing))}</td><td>${esc(fmt(d.net))}</td><td>${esc(fmt(d.cumulative))}</td></tr>`).join("")}
-    </tbody></table></div></section>`;
-}
-
-function renderTaxCenter() {
-  const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-  const types = ["KDV","KDV-2","MUHSGK","SGK primi","Geçici vergi","Kurumlar vergisi","Diğer"];
-  const records = state.documents.filter(d=>["vergi","sgk"].includes(d.type));
-  const open = records.filter(d=>d.status!=="tamam");
-  const overdue = open.filter(d=>d.dueDate && d.dueDate<today);
-  return `<section class="panel" style="padding:16px">
-    <div class="section-label">Mali yükümlülükler</div><h2 class="section-title">Vergi ve SGK Merkezi</h2>
-    <p class="section-subtitle">Beyanname, tahakkuk ve ödeme için ayrı görev oluşturun. Son tarihleri resmi takvimden doğrulayarak girin. Bu ekran beyanname göndermez ve muhasebe fişi oluşturmaz.</p>
-    <div class="report-summary-grid">${[["Açık görev",open.length],["Geciken",overdue.length],["Bugün",open.filter(d=>d.dueDate===today).length],["Tamamlanan",records.length-open.length]].map(([l,v])=>`<article><span>${esc(l)}</span><strong>${v}</strong></article>`).join("")}</div>
-    <h3 class="section-title">Yeni yükümlülük görevi</h3>
-    <form class="form-grid three" data-form="document">
-      <input type="hidden" name="relatedType" value="internal">
-      <div class="field"><label>Firma</label><select name="taxCompany" required><option value="BİNYAPI">BİNYAPI</option><option value="ETM">ETM</option></select></div>
-      <div class="field"><label>Dönem</label><input name="taxPeriod" required placeholder="2026-11 / 2026-Q4 / 2026-Y" pattern="[0-9]{4}-(0[1-9]|1[0-2]|Q[1-4]|Y)"></div>
-      <div class="field"><label>Yükümlülük</label><select name="taxKind">${types.map(t=>`<option>${esc(t)}</option>`).join("")}</select></div>
-      <div class="field"><label>Aşama</label><select name="taxStage"><option>Beyanname</option><option>Tahakkuk</option><option>Ödeme</option></select></div>
-      <div class="field"><label>Son tarih (doğrulanmış)</label><input type="date" name="dueDate" required></div>
-      <div class="field"><label>Sorumlu</label><input name="owner" required value="Muhasebe"></div>
-      <div class="field"><label>Durum</label><select name="status"><option value="bekliyor">Bekliyor</option><option value="islemde">İşlemde</option><option value="tamam">Tamam</option></select></div>
-      <div class="field"><label>Not / resmi kaynak</label><input name="notes"></div>
-      <button class="primary-btn" type="submit">Görev ekle</button>
-    </form>
-    <h3 class="section-title">Önceki dönem görev şablonları</h3>
-    <p class="section-subtitle">Bir görevi seçerek giriş formuna firma, yükümlülük ve aşama bilgilerini aktarın. Yeni dönem ve doğrulanmış son tarih ayrıca girilmelidir.</p>
-    <div class="field"><label>Mevcut görevden şablon seç</label><select data-tax-template><option value="">Şablon seçin</option>${records.filter(d=>(d.relatedId||"").split(" | ").length===4).map(d=>`<option value="${esc(d.id)}">${esc(d.relatedId)}</option>`).join("")}</select></div>
-    <h3 class="section-title">Firma / dönem kontrol matrisi</h3>
-    <p class="section-subtitle">Yalnızca yapılandırılmış görevler. Oluşturulmamış aşamalar yükümlülüğün zorunlu olduğu anlamına gelmez.</p>
-    ${["BİNYAPI","ETM"].map(company=>{
-      const structured=records.map(d=>({d,parts:(d.relatedId||"").split(" | ")})).filter(e=>e.parts.length===4&&e.parts[0]===company);
-      const periods=[...new Set(structured.map(e=>e.parts[1]))].sort().reverse();
-      return `<details open style="margin:12px 0"><summary style="font-weight:700;cursor:pointer">${esc(company)}</summary>${periods.length?periods.map(period=>{
-        const entries=structured.filter(e=>e.parts[1]===period);
-        const done=entries.filter(e=>e.d.status==="tamam").length;
-        return `<h4>${esc(period)} · ${done}/${entries.length} görev tamamlandı</h4><div class="table-wrap"><table><thead><tr><th>Yükümlülük</th><th>Beyanname</th><th>Tahakkuk</th><th>Ödeme</th></tr></thead><tbody>${types.map(kind=>`<tr><td>${esc(kind)}</td>${["Beyanname","Tahakkuk","Ödeme"].map(stage=>{
-          const matches=entries.filter(e=>e.parts[2]===kind&&e.parts[3]===stage);
-          const d=matches[0]?.d;
-          const status=matches.length>1?"Mükerrer":!d?"Oluşturulmadı":d.status==="tamam"?"Tamamlandı":d.dueDate&&d.dueDate<today?"Gecikmiş":d.status==="islemde"?"İşlemde":"Bekliyor";
-          return `<td>${esc(status)}${d&&d.dueDate?`<small style="display:block">${esc(d.dueDate)}</small>`:""}</td>`;
-        }).join("")}</tr>`).join("")}</tbody></table></div>`;
-      }).join(""):"<p>Henüz yapılandırılmış görev yok.</p>"}</details>`;
-    }).join("")}
-    <h3 class="section-title">Yükümlülük listesi</h3><p class="section-subtitle">Mevcut görevleri düzenlemek ve tamamlamak için Evrak Takibi modülünü kullanın.</p>
-    <div class="table-wrap"><table><thead><tr><th>Son tarih</th><th>Görev</th><th>Dönem / referans</th><th>Sorumlu</th><th>Durum</th></tr></thead><tbody>${records.slice().sort((a,b)=>(a.dueDate||"").localeCompare(b.dueDate||"")).map(d=>`<tr><td>${esc(d.dueDate||"-")}</td><td>${esc(d.title)}</td><td>${esc(d.relatedId||"-")}</td><td>${esc(d.owner||"-")}</td><td>${esc(d.status==="tamam"?"Tamamlandı":d.dueDate&&d.dueDate<today?"Gecikmiş":d.status==="islemde"?"İşlemde":"Bekliyor")}</td></tr>`).join("")||'<tr><td colspan="5">Henüz görev yok.</td></tr>'}</tbody></table></div></section>`;
-}
-
-function renderControlCenter() {
-  const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-  const end = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0,10);
-  const plans = state.paymentPlans.filter(p => ["receivable","payable"].includes(p.direction) && planOpenAmount(p) > 0);
-  const dated = plans.filter(p => /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate || ""));
-  const overdue = dated.filter(p => p.dueDate < today);
-  const upcoming = dated.filter(p => p.dueDate >= today && p.dueDate <= end);
-  const undated = plans.length - dated.length;
-  const sum = (list, direction) => list.filter(p => p.direction === direction).reduce((n,p) => n + planOpenAmount(p),0);
-  const metrics = [
-    ["Geciken tahsilat",sum(overdue,"receivable")],
-    ["Geciken ödeme",sum(overdue,"payable")],
-    ["Bugün + 7 gün tahsilat",sum(upcoming,"receivable")],
-    ["Bugün + 7 gün ödeme",sum(upcoming,"payable")]
-  ];
-  const due = [...overdue,...upcoming].sort((a,b) => a.dueDate.localeCompare(b.dueDate));
-  return `
-    <section class="panel" style="padding:16px">
-      <div class="section-label">Mali İşler</div>
-      <h2 class="section-title">Kontrol Merkezi</h2>
-      <p class="section-subtitle">${esc(today)} · Açık ödeme planları · Türkiye saati</p>
-      <div class="report-summary-grid">
-        ${metrics.map(([label,value]) => `<article><span>${esc(label)}</span><strong>${esc(money(value))}</strong></article>`).join("")}
-        <article><span>Vadesi geciken plan</span><strong>${overdue.length}</strong></article>
-        <article><span>Vadesi eksik / biçimi geçersiz plan</span><strong>${undated}</strong></article>
-      </div>
-      <h3 class="section-title">Öncelikli vadeler</h3>
-      <p class="section-subtitle">Gecikmiş ve bugün dahil önümüzdeki 7 gün içindeki açık planlar. Tutarlar gerçekleşmiş nakit hareketi değildir.</p>
-      <div class="table-wrap"><table><thead><tr><th>Vade</th><th>Plan</th><th>Cari</th><th>Yön</th><th>Açık tutar</th><th>Durum</th></tr></thead><tbody>
-      ${due.length ? due.map(p => `<tr><td>${esc(p.dueDate)}</td><td>${esc(p.title || "-")}</td><td>${esc(p.partnerName || "-")}</td><td>${p.direction === "receivable" ? "Tahsilat" : "Ödeme"}</td><td>${esc(money(planOpenAmount(p)))}</td><td>${p.dueDate < today ? "Gecikmiş" : p.dueDate === today ? "Bugün" : "Yaklaşıyor"}</td></tr>`).join("") : '<tr><td colspan="6">Bu aralıkta açık vade yok.</td></tr>'}
-      </tbody></table></div>
-    </section>${renderControlCalendar(today, plans)}${renderCashProjection(today, plans)}`;
-}
-
 function renderTab(tab) {
-  if(tab==="management")return renderManagement(state,{today:todayISO(),chart:accountCatalog});
-  if (tab === "hr") return renderHrModule(state,currentUser?.user?.role);
-  if (tab === "control") return renderControlCenter();
-  if (tab === "tax") return renderTaxCenter();
-  if (tab === "security") return renderSecurityCenter();
   const enterpriseModule = renderEnterpriseModule(tab);
   if (enterpriseModule) return enterpriseModule;
 
@@ -5349,7 +5066,6 @@ function renderDocuments() {
               <option value="resmi">Resmi Yazı</option>
               <option value="banka">Banka</option>
               <option value="vergi">Vergi</option>
-              <option value="sgk">SGK</option>
             </select>
           </div>
           <div class="field">
@@ -5815,7 +5531,7 @@ function renderPnlFromInvoices() {
         <div class="financial-report-brand">
           <div class="financial-report-logo">AE</div>
           <div>
-            <h2>ERP PRO</h2>
+            <h2>Atlas ERP</h2>
             <p>Mali İşler Yönetim Raporu</p>
           </div>
         </div>
@@ -6601,58 +6317,6 @@ function renderReportsV2() {
   `;
 }
 
-function auditBackupFinancialState(snapshot) {
-  const issues=[];
-  const validRow=r=>r && typeof r==="object" && !Array.isArray(r);
-  const cents=v=>{
-    if(typeof v!=="number" && (typeof v!=="string" || !/^-?\d+(?:\.\d+)?$/.test(v))) return null;
-    const n=Number(v), c=Math.round(n*100);
-    return Number.isFinite(n)&&Number.isSafeInteger(c)?c:null;
-  };
-  const partners=new Set(snapshot.partners.filter(validRow).map(r=>String(r.id)));
-  for(const [key,field] of [["invoices","customerId"],["purchaseBills","supplierId"]]){
-    const seen=new Set();
-    for(const row of snapshot[key].filter(validRow)){
-      const label=key+" / "+String(row.number||row.id||"?");
-      if(!row[field] || !partners.has(String(row[field]))) issues.push(label+": cari bağlantısı eksik");
-      const number=String(row.number||"").trim().toLocaleUpperCase("tr-TR");
-      const identity=key==="purchaseBills"?String(row[field])+"|"+number:number;
-      if(!number) issues.push(label+": fatura numarası eksik");
-      else if(seen.has(identity)) issues.push(label+": mükerrer fatura numarası");
-      seen.add(identity);
-      for(const field of ["net","vat","total"]) if(cents(row[field])===null) issues.push(label+": geçersiz "+field);
-    }
-  }
-  for(const entry of snapshot.journalEntries.filter(validRow)){
-    const label="Fiş "+String(entry.reference||entry.id||"?");
-    if(!Array.isArray(entry.lines)||!entry.lines.length){issues.push(label+": fiş satırı eksik");continue;}
-    let debit=0,credit=0,valid=true;
-    for(const line of entry.lines){
-      if(!validRow(line)){valid=false;break;}
-      const d=cents(line.debit??0),c=cents(line.credit??0);
-      if(d===null||c===null||d<0||c<0){valid=false;break;}
-      debit+=d;credit+=c;
-    }
-    if(!valid||!Number.isSafeInteger(debit)||!Number.isSafeInteger(credit)) issues.push(label+": geçersiz borç/alacak");
-    else if(debit!==credit) issues.push(label+": borç/alacak farkı "+((debit-credit)/100).toFixed(2));
-    if(entry.partnerId&&!partners.has(String(entry.partnerId))) issues.push(label+": cari bağlantısı eksik");
-  }
-  return issues;
-}
-
-function renderSecurityCenter() {
-  if (currentUser?.user?.role !== "admin") return '<section class="panel">Yönetici yetkisi gerekli.</section>';
-  return `<section class="panel" style="padding:16px"><h2 class="section-title">Veri Güvenliği Merkezi</h2>
-  <p>ERP veri yedeği kullanıcı parolalarını ve oturumları içermez. Dosyayı güvenli bir konumda saklayın.</p>
-  <a class="workspace-action primary" href="/api/backup" download>Sunucu veri yedeğini indir</a>
-  <h3>Yedek dosyası ön kontrolü</h3><p>Dosya yalnızca tarayıcıda incelenir; sunucuya gönderilmez ve kayıtlar değiştirilmez.</p>
-  <label for="backup-file">JSON yedek dosyası</label><input id="backup-file" type="file" accept=".json,application/json" data-backup-validate>
-  <pre id="backup-validation-result" role="status" style="white-space:pre-wrap"></pre>
-  <p>Geri yükleme ve otomatik yedekleme henüz etkin değildir.</p>
-  <h3>İşlem geçmişi</h3><button type="button" class="workspace-action" data-audit-load>Son 200 işlemi getir</button>
-  <div data-audit-results role="region" aria-label="İşlem geçmişi"></div></section>`;
-}
-
 function renderUsers() {
   const systemTools = `
     <section class="module-card">
@@ -6660,6 +6324,7 @@ function renderUsers() {
       <h2 class="section-title">Sistem işlemleri</h2>
       <p class="section-subtitle">JSON, Excel, PDF, rehber, yazdırma ve oturum işlemleri bu modülden yönetilir.</p>
       <div class="workspace-actions">
+        <button class="workspace-action" type="button" data-system-action="seed">Demo verisini yenile</button>
         <button class="workspace-action" type="button" data-system-action="export">JSON indir</button>
         <button class="workspace-action" type="button" data-system-action="excel">Excel</button>
         <button class="workspace-action" type="button" data-system-action="pdf">PDF</button>
@@ -6836,15 +6501,6 @@ function renderWholePageHtmlForExport() {
 }
 
 function getPrintableSectionForExport() {
-  const existing=document.querySelector(".print-doc");
-  if(!existing || state.activeTab==="hr"){
-    const data=buildExcelExport();
-    if(data){
-      const sheets=state.activeTab==="management"?managementSheets(state,{today:todayISO(),chart:accountCatalog}).sheets:state.activeTab==="hr"?hrWorkbookSheets(state):[{name:navItems.find(n=>n.id===state.activeTab)?.label||"Rapor",headers:data.headers,rows:data.rows}];
-      const html=sheets.map(sheet=>`<section><h2>${esc(sheet.name)}</h2><table><thead><tr>${sheet.headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${sheet.rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(typeof cell==="number"?cell.toLocaleString("tr-TR",{maximumFractionDigits:2}):cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`).join("");
-      return {title:state.company.name,html};
-    }
-  }
   const map = {
     sales: "Satış Faturası PDF",
     delivery: "İrsaliye PDF",

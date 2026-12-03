@@ -15,10 +15,3 @@ server.job.log
 .env.*
 
 .vercel
-
-# browser test artifacts
-test-results/
-
-# Machine-local CLI sessions and caches must never be committed
-.appdata/
-.localappdata/
